@@ -74,7 +74,7 @@ BEGIN
 //                    IDC_EDIT2_LBL2,108,58,148,8
 END
 
-IDD_SURFACEEDIT_MCU1 DIALOG DISCARDABLE  0, 0, 268, 166
+IDD_SURFACEEDIT_MCU1 DIALOG DISCARDABLE  0, 0, 268, 186
 STYLE DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
@@ -95,12 +95,16 @@ BEGIN
     CONTROL         "Ignore fader moves when fader is not being touched",
                     IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,67,
                     177,10
-    GROUPBOX        "Master fader",IDC_STATIC,4,86,177,35
+    GROUPBOX        "Master fader",IDC_STATIC,4,86,210,60
     CONTROL         "Master volume",IDC_RADIO_MASTER_VOLUME,"Button",
                     BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,12,97,74,10
+    CONTROL         "Last-touched FX parameter",IDC_RADIO_MASTER_LTFP,
+                    "Button",BS_AUTORADIOBUTTON | WS_TABSTOP,12,109,112,10
     CONTROL         "Disabled",IDC_RADIO_MASTER_DISABLED,"Button",
-                    BS_AUTORADIOBUTTON | WS_TABSTOP,94,97,50,10
-    LTEXT           "v0.1.9-dev",IDC_VERSION,4,154,60,8
+                    BS_AUTORADIOBUTTON | WS_TABSTOP,12,121,50,10
+    LTEXT           "Tap JOG wheel to capture current parameter",
+                    IDC_HINT_MASTER_LTFP,12,134,190,8
+    LTEXT           "v0.1.9-dev",IDC_VERSION,4,174,60,8
 //  CONTROL         "Map F1-F8 to go to markers",IDC_CHECK2,"Button",
 //                  BS_AUTOCHECKBOX | WS_TABSTOP,4,78,102,10
 //  CONTROL         "Ignore global bank offsets (always map to tracks specified)",
@@ -129,7 +133,7 @@ BEGIN
         LEFTMARGIN, 4
         RIGHTMARGIN, 264
         TOPMARGIN, 4
-        BOTTOMMARGIN, 162
+        BOTTOMMARGIN, 182
     END
 
     IDD_SURFACEEDIT_OSC, DIALOG

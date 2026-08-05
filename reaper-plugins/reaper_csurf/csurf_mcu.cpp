@@ -188,6 +188,7 @@ typedef void (CSurf_MCULive::*ScheduleFunc)();
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
 #define CONFIG_FLAG_MASTER_FADER_DISABLED 2
 #define CONFIG_FLAG_SURFACE_DISABLED 4
+#define CONFIG_FLAG_MASTER_FADER_LTFP 8
 
 #ifndef REAMCULIVE_VERSION
 #define REAMCULIVE_VERSION "0.1.9-dev"
@@ -212,6 +213,23 @@ MediaTrack* TrackFromGUID(const GUID& guid)
 class CSurf_MCULive : public IReaperControlSurface
 {
 public:
+  enum class FocusedFxType
+  {
+    None,
+    Track,
+    Take,
+  };
+
+  struct FocusedFxTarget
+  {
+    FocusedFxType type{FocusedFxType::None};
+    MediaTrack* track{};
+    MediaItem_Take* take{};
+    int fx{-1};
+    int param{-1};
+    GUID guid{};
+  };
+
   bool m_is_mcuex;
   bool m_is_default{true};
   int m_midi_in_dev;
@@ -239,6 +257,8 @@ public:
   int m_press_only_buttons[BUFSIZ]{};
   int m_button_states[BUFSIZ]{};
   int m_button_remap[BUFSIZ]{};
+
+  FocusedFxTarget m_focused_fx{};
 
   std::vector<MIDI_event_t> midiBuffer{};
 
@@ -279,6 +299,125 @@ public:
   {
     return m_offset + 1 +
            (this->m_is_split ? g_split_bank_offset : g_allmcus_bank_offset);
+  }
+
+  bool IsFocusedFxValid()
+  {
+    GUID* guid{};
+    int numParams{};
+    if (m_focused_fx.type == FocusedFxType::Track)
+    {
+      if (!m_focused_fx.track ||
+          !ValidatePtr2(0, m_focused_fx.track, "MediaTrack*"))
+        return false;
+      guid = TrackFX_GetFXGUID(m_focused_fx.track, m_focused_fx.fx);
+      numParams = TrackFX_GetNumParams(m_focused_fx.track, m_focused_fx.fx);
+    }
+    else if (m_focused_fx.type == FocusedFxType::Take)
+    {
+      if (!m_focused_fx.take ||
+          !ValidatePtr2(0, m_focused_fx.take, "MediaItem_Take*"))
+        return false;
+      guid = TakeFX_GetFXGUID(m_focused_fx.take, m_focused_fx.fx);
+      numParams = TakeFX_GetNumParams(m_focused_fx.take, m_focused_fx.fx);
+    }
+    else
+    {
+      return false;
+    }
+
+    return guid && !memcmp(guid, &m_focused_fx.guid, sizeof(GUID)) &&
+           m_focused_fx.param >= 0 && m_focused_fx.param < numParams;
+  }
+
+  double GetFocusedFxValue()
+  {
+    if (!IsFocusedFxValid())
+      return -1.0;
+    if (m_focused_fx.type == FocusedFxType::Track)
+      return TrackFX_GetParamNormalized(m_focused_fx.track, m_focused_fx.fx,
+                                        m_focused_fx.param);
+    return TakeFX_GetParamNormalized(m_focused_fx.take, m_focused_fx.fx,
+                                     m_focused_fx.param);
+  }
+
+  bool SetFocusedFxValue(double value)
+  {
+    if (!IsFocusedFxValid())
+      return false;
+    value = std::max(0.0, std::min(1.0, value));
+    if (m_focused_fx.type == FocusedFxType::Track)
+      return TrackFX_SetParamNormalized(m_focused_fx.track, m_focused_fx.fx,
+                                        m_focused_fx.param, value);
+    return TakeFX_SetParamNormalized(m_focused_fx.take, m_focused_fx.fx,
+                                     m_focused_fx.param, value);
+  }
+
+  bool CaptureLastTouchedFx()
+  {
+    int trackNumber{}, fxNumber{}, paramNumber{};
+    if (!GetLastTouchedFX(&trackNumber, &fxNumber, &paramNumber))
+      return false;
+
+    FocusedFxTarget target{};
+    const int trackIndex = trackNumber & 0xffff;
+    const int itemIndex = (trackNumber >> 16) & 0xffff;
+    target.track = trackIndex == 0 ? GetMasterTrack(0)
+                                   : GetTrack(0, trackIndex - 1);
+    target.param = paramNumber;
+    if (!target.track || !ValidatePtr2(0, target.track, "MediaTrack*"))
+      return false;
+
+    GUID* guid{};
+    if (itemIndex)
+    {
+      MediaItem* item = GetTrackMediaItem(target.track, itemIndex - 1);
+      target.take = item ? GetMediaItemTake(item, (fxNumber >> 16) & 0xffff)
+                         : nullptr;
+      target.fx = fxNumber & 0xffff;
+      target.type = FocusedFxType::Take;
+      if (!target.take ||
+          !ValidatePtr2(0, target.take, "MediaItem_Take*") ||
+          target.param < 0 ||
+          target.param >= TakeFX_GetNumParams(target.take, target.fx))
+        return false;
+      guid = TakeFX_GetFXGUID(target.take, target.fx);
+    }
+    else
+    {
+      target.fx = fxNumber;
+      target.type = FocusedFxType::Track;
+      if (target.param < 0 ||
+          target.param >= TrackFX_GetNumParams(target.track, target.fx))
+        return false;
+      guid = TrackFX_GetFXGUID(target.track, target.fx);
+    }
+
+    if (!guid)
+      return false;
+    memcpy(&target.guid, guid, sizeof(GUID));
+    m_focused_fx = target;
+    m_vol_lastpos[8] = -1;
+    return true;
+  }
+
+  void UpdateFocusedFxFader()
+  {
+    if (!m_midiout || m_is_mcuex ||
+        !(m_cfg_flags & CONFIG_FLAG_MASTER_FADER_LTFP) ||
+        m_fader_touchstate[8])
+      return;
+
+    const double value = GetFocusedFxValue();
+    if (value < 0.0)
+      return;
+    const int faderValue =
+      std::max(0, std::min(16383, (int)(value * 16383.0 + 0.5)));
+    if (m_vol_lastpos[8] != faderValue)
+    {
+      m_vol_lastpos[8] = faderValue;
+      m_midiout->Send(0xe8, faderValue & 0x7f, (faderValue >> 7) & 0x7f, -1);
+    }
   }
 
   void MCUReset()
@@ -421,6 +560,23 @@ public:
       auto msb = evt->midi_message[2];
       auto lsb = evt->midi_message[1];
       auto faderVal = lsb | (msb << 7);
+
+      if (tid == 8 && (m_cfg_flags & CONFIG_FLAG_MASTER_FADER_LTFP))
+      {
+        // Motor movement can echo pitch-bend data. Only a physically touched
+        // master fader is allowed to write the focused parameter.
+        if (m_fader_touchstate[8])
+        {
+          m_fader_pos[8] = faderVal;
+          const double current = GetFocusedFxValue();
+          const int currentFaderValue = current < 0.0
+                                          ? -1
+                                          : (int)(current * 16383.0 + 0.5);
+          if (currentFaderValue != faderVal)
+            SetFocusedFxValue(faderVal / 16383.0);
+        }
+        return true;
+      }
 
       if (tid >= 0 && tid < 9 && m_fader_lasttouch[tid] != 0xffffffff)
         m_fader_lasttouch[tid] = m_fader_lastmove;
@@ -943,6 +1099,11 @@ public:
       case 0x32:
         OnFlip(evt);
         break;
+      case 0x65:
+        if (evt->midi_message[2] >= 0x40 &&
+            (m_cfg_flags & CONFIG_FLAG_MASTER_FADER_LTFP))
+          CaptureLastTouchedFx();
+        break;
       }
     }
     else
@@ -1143,6 +1304,8 @@ public:
     {
       m_buttons_passthrough[i] = 0;
     }
+    if (m_cfg_flags & CONFIG_FLAG_MASTER_FADER_LTFP)
+      m_buttons_passthrough[0x65] = 0;
 
     // A disabled surface retains its configured ports without opening them, so
     // REAPER can use the device as a normal MIDI input/output while testing.
@@ -1267,6 +1430,7 @@ public:
       m_frameupd_lastrun = now;
 
       RunOutput(now);
+      UpdateFocusedFxFader();
     }
 
     if (m_midiin)
@@ -1402,7 +1566,8 @@ public:
 
     FIXID(id)
 
-    if ((m_cfg_flags & CONFIG_FLAG_MASTER_FADER_DISABLED) &&
+    if ((m_cfg_flags & (CONFIG_FLAG_MASTER_FADER_DISABLED |
+                        CONFIG_FLAG_MASTER_FADER_LTFP)) &&
         (id == 8 || (hasMcuMaster && trackid == mcuMaster)))
     {
       return;
@@ -2256,10 +2421,12 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
     if (!(parms[4] & CONFIG_FLAG_SURFACE_DISABLED))
       CheckDlgButton(hwndDlg, IDC_CHECK_SURFACE_ENABLED, BST_CHECKED);
     CheckRadioButton(hwndDlg, IDC_RADIO_MASTER_VOLUME,
-                     IDC_RADIO_MASTER_DISABLED,
+                     IDC_RADIO_MASTER_LTFP,
                      (parms[4] & CONFIG_FLAG_MASTER_FADER_DISABLED)
                        ? IDC_RADIO_MASTER_DISABLED
-                       : IDC_RADIO_MASTER_VOLUME);
+                       : (parms[4] & CONFIG_FLAG_MASTER_FADER_LTFP)
+                           ? IDC_RADIO_MASTER_LTFP
+                           : IDC_RADIO_MASTER_VOLUME);
     SetDlgItemText(hwndDlg, IDC_VERSION, "v" REAMCULIVE_VERSION);
   }
   break;
@@ -2294,6 +2461,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
         cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
       if (IsDlgButtonChecked(hwndDlg, IDC_RADIO_MASTER_DISABLED) == BST_CHECKED)
         cflags |= CONFIG_FLAG_MASTER_FADER_DISABLED;
+      if (IsDlgButtonChecked(hwndDlg, IDC_RADIO_MASTER_LTFP) == BST_CHECKED)
+        cflags |= CONFIG_FLAG_MASTER_FADER_LTFP;
       if (IsDlgButtonChecked(hwndDlg, IDC_CHECK_SURFACE_ENABLED) != BST_CHECKED)
         cflags |= CONFIG_FLAG_SURFACE_DISABLED;
 
@@ -2641,7 +2810,8 @@ static int SetFaderValue(int device, int faderIdx, double val, int type)
   if (!g_mcu_list[device]->m_midiout)
     return -1;
   if (faderIdx == 8 &&
-      (g_mcu_list[device]->m_cfg_flags & CONFIG_FLAG_MASTER_FADER_DISABLED))
+      (g_mcu_list[device]->m_cfg_flags &
+       (CONFIG_FLAG_MASTER_FADER_DISABLED | CONFIG_FLAG_MASTER_FADER_LTFP)))
     return -1;
   int newVal{-1};
   if (type == 0)
