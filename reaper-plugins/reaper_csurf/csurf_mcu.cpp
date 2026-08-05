@@ -1670,10 +1670,10 @@ public:
       }
     }
 
-    // if (evt->midi_message[1] >= 0x30)
-    //     movesize = 1;
-    // else
-    //     movesize = 8; // maxfaderpos?
+    // Channel/track left and right move the surface by one track. Bank left
+    // and right retain the width calculated above, including any extenders.
+    if (evt->midi_message[1] >= 0x30)
+      movesize = 1;
 
     if (evt->midi_message[1] & 1) // increase by X
     {
@@ -2326,9 +2326,9 @@ static const char* defstring_Map =
   "  90 2c vv    :   assignment eq \n"
   "  90 2d vv    :   assignment instrument \n"
   "  90 2e vv    :   bank down button (vv: 00=release, 7f=push) \n"
-  "  90 2f vv    :   channel down button (vv: ..) \n"
-  "  90 30 vv    :   bank up button (vv:..) \n"
-  "  90 31 vv    :   channel up button (vv:..) \n"
+  "  90 2f vv    :   bank up button (vv: ..) \n"
+  "  90 30 vv    :   track down button (vv:..) \n"
+  "  90 31 vv    :   track up button (vv:..) \n"
   "  90 32 vv    :   flip button \n"
   "  90 33 vv    :   global view button \n"
   "  90 34 vv    :   name/value display button \n"
