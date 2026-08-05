@@ -90,6 +90,8 @@ BEGIN
 //  EDITTEXT        IDC_EDIT2,80,50,24,12,ES_AUTOHSCROLL
 //  LTEXT           "(leave at 9 unless you know what you're doing)",
 //                  IDC_EDIT2_LBL2,108,52,148,8
+    CONTROL         "Enable control surface",IDC_CHECK_SURFACE_ENABLED,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,53,100,10
     CONTROL         "Ignore fader moves when fader is not being touched",
                     IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,67,
                     177,10

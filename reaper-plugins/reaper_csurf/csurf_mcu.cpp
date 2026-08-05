@@ -187,6 +187,7 @@ typedef void (CSurf_MCULive::*ScheduleFunc)();
 
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
 #define CONFIG_FLAG_MASTER_FADER_DISABLED 2
+#define CONFIG_FLAG_SURFACE_DISABLED 4
 
 #ifndef REAMCULIVE_VERSION
 #define REAMCULIVE_VERSION "0.1.9-dev"
@@ -1143,13 +1144,19 @@ public:
       m_buttons_passthrough[i] = 0;
     }
 
-    // create midi hardware access
-    m_midiin = m_midi_in_dev >= 0 ? CreateMIDIInput(m_midi_in_dev) : NULL;
-    m_midiout = m_midi_out_dev >= 0 ? CreateThreadedMIDIOutput(CreateMIDIOutput(
-                                        m_midi_out_dev, false, NULL))
-                                    : NULL;
+    // A disabled surface retains its configured ports without opening them, so
+    // REAPER can use the device as a normal MIDI input/output while testing.
+    const bool surfaceDisabled =
+      (m_cfg_flags & CONFIG_FLAG_SURFACE_DISABLED) != 0;
+    m_midiin = !surfaceDisabled && m_midi_in_dev >= 0
+                 ? CreateMIDIInput(m_midi_in_dev)
+                 : NULL;
+    m_midiout = !surfaceDisabled && m_midi_out_dev >= 0
+                  ? CreateThreadedMIDIOutput(
+                      CreateMIDIOutput(m_midi_out_dev, false, NULL))
+                  : NULL;
 
-    if (errStats)
+    if (errStats && !surfaceDisabled)
     {
       if (m_midi_in_dev >= 0 && !m_midiin)
         *errStats |= 1;
@@ -2246,6 +2253,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
     SetDlgItemInt(hwndDlg, IDC_EDIT2, parms[1], FALSE);
     if (parms[4] & CONFIG_FLAG_FADER_TOUCH_MODE)
       CheckDlgButton(hwndDlg, IDC_CHECK1, BST_CHECKED);
+    if (!(parms[4] & CONFIG_FLAG_SURFACE_DISABLED))
+      CheckDlgButton(hwndDlg, IDC_CHECK_SURFACE_ENABLED, BST_CHECKED);
     CheckRadioButton(hwndDlg, IDC_RADIO_MASTER_VOLUME,
                      IDC_RADIO_MASTER_DISABLED,
                      (parms[4] & CONFIG_FLAG_MASTER_FADER_DISABLED)
@@ -2285,6 +2294,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
         cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
       if (IsDlgButtonChecked(hwndDlg, IDC_RADIO_MASTER_DISABLED) == BST_CHECKED)
         cflags |= CONFIG_FLAG_MASTER_FADER_DISABLED;
+      if (IsDlgButtonChecked(hwndDlg, IDC_CHECK_SURFACE_ENABLED) != BST_CHECKED)
+        cflags |= CONFIG_FLAG_SURFACE_DISABLED;
 
       snprintf(tmp, sizeof(tmp), "%d %d %d %d %d", offs, size, indev, outdev,
                cflags);
