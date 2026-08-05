@@ -186,6 +186,11 @@ typedef void (CSurf_MCULive::*ScheduleFunc)();
 // };
 
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
+#define CONFIG_FLAG_MASTER_FADER_DISABLED 2
+
+#ifndef REAMCULIVE_VERSION
+#define REAMCULIVE_VERSION "0.1.9-dev"
+#endif
 
 #define DOUBLE_CLICK_INTERVAL 0.250 /* ms */
 
@@ -405,9 +410,12 @@ public:
   {
     if ((evt->midi_message[0] & 0xf0) == 0xe0) // volume fader move
     {
-      m_fader_lastmove = time_precise();
-
       int tid = evt->midi_message[0] & 0xf;
+
+      if (tid == 8 && (m_cfg_flags & CONFIG_FLAG_MASTER_FADER_DISABLED))
+        return true;
+
+      m_fader_lastmove = time_precise();
 
       auto msb = evt->midi_message[2];
       auto lsb = evt->midi_message[1];
@@ -900,6 +908,9 @@ public:
 
   {
     int fader = evt->midi_message[1] - 0x68;
+    if (fader == 8 && (m_cfg_flags & CONFIG_FLAG_MASTER_FADER_DISABLED))
+      return true;
+
     m_fader_touchstate[fader] = evt->midi_message[2] >= 0x7f;
     m_fader_lasttouch[fader] = 0xFFFFFFFF; // never use this again!
     return true;
@@ -1383,6 +1394,12 @@ public:
     }
 
     FIXID(id)
+
+    if ((m_cfg_flags & CONFIG_FLAG_MASTER_FADER_DISABLED) &&
+        (id == 8 || (hasMcuMaster && trackid == mcuMaster)))
+    {
+      return;
+    }
 
     // ignore standard master
     if (hasMcuMaster && id == 8)
@@ -2229,6 +2246,12 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
     SetDlgItemInt(hwndDlg, IDC_EDIT2, parms[1], FALSE);
     if (parms[4] & CONFIG_FLAG_FADER_TOUCH_MODE)
       CheckDlgButton(hwndDlg, IDC_CHECK1, BST_CHECKED);
+    CheckRadioButton(hwndDlg, IDC_RADIO_MASTER_VOLUME,
+                     IDC_RADIO_MASTER_DISABLED,
+                     (parms[4] & CONFIG_FLAG_MASTER_FADER_DISABLED)
+                       ? IDC_RADIO_MASTER_DISABLED
+                       : IDC_RADIO_MASTER_VOLUME);
+    SetDlgItemText(hwndDlg, IDC_VERSION, "v" REAMCULIVE_VERSION);
   }
   break;
   case WM_USER + 1024:
@@ -2258,6 +2281,10 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
         size = r;
       }
       int cflags = 0;
+      if (IsDlgButtonChecked(hwndDlg, IDC_CHECK1) == BST_CHECKED)
+        cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
+      if (IsDlgButtonChecked(hwndDlg, IDC_RADIO_MASTER_DISABLED) == BST_CHECKED)
+        cflags |= CONFIG_FLAG_MASTER_FADER_DISABLED;
 
       snprintf(tmp, sizeof(tmp), "%d %d %d %d %d", offs, size, indev, outdev,
                cflags);
@@ -2601,6 +2628,9 @@ static int SetFaderValue(int device, int faderIdx, double val, int type)
     return -1;
   }
   if (!g_mcu_list[device]->m_midiout)
+    return -1;
+  if (faderIdx == 8 &&
+      (g_mcu_list[device]->m_cfg_flags & CONFIG_FLAG_MASTER_FADER_DISABLED))
     return -1;
   int newVal{-1};
   if (type == 0)

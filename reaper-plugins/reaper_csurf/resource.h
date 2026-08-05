@@ -28,6 +28,9 @@
 #define IDC_LISTEN_LBL2                 1021
 #define IDC_DEVICE_LBL                  1022
 #define IDC_DEVICE_LBL2                 1023
+#define IDC_RADIO_MASTER_VOLUME         1024
+#define IDC_RADIO_MASTER_DISABLED       1025
+#define IDC_VERSION                     1026
 #define IDC_EDIT1_LBL                   1276
 #define IDC_EDIT2_LBL                   1277
 #define IDC_EDIT2_LBL2                  1278
@@ -38,7 +41,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        105
 #define _APS_NEXT_COMMAND_VALUE         40001
-#define _APS_NEXT_CONTROL_VALUE         1024
+#define _APS_NEXT_CONTROL_VALUE         1027
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

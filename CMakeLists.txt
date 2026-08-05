@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.19)
 project(reaper_reamculive LANGUAGES C CXX)
 
+set(REAMCULIVE_VERSION "0.1.9-dev" CACHE STRING
+  "Version displayed in the ReaMCULive control-surface settings")
+
 include(CheckCompilerFlag)
 include(CheckCXXSourceCompiles)
 include(CheckIncludeFileCXX)
@@ -174,6 +177,8 @@ endif()
 
 add_subdirectory(${CMAKE_SOURCE_DIR}/reaper-plugins/reaper_csurf)
 target_link_libraries(reamculive common)
+target_compile_definitions(reamculive PRIVATE
+  REAMCULIVE_VERSION="${REAMCULIVE_VERSION}")
 set_target_properties(reamculive PROPERTIES CXX_STANDARD 17)
 target_link_libraries(${PROJECT_NAME} reamculive)
 
