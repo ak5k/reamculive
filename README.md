@@ -57,6 +57,21 @@ The first row shows the track names, and the second row shows the values on the 
 
 Motorized faders don't follow every change in REAPER, such as during automation, since they would make noise all the time. A fader moves once its value has stayed the same for 400 ms. What you do on the unit, such as changing the page, moves the faders at once. Set the time with "Motor delay" in the settings of the control surface; 0 turns it off.
 
+### Faders without motors
+
+Turn off "Motor faders" in the settings of the control surface when the unit has no motors, or when its faders should stay still. Nothing in REAPER moves the faders then, and a script still can.
+
+A fader that is away from its value, such as after changing the page, does nothing until it reaches or passes the value. This keeps the volume from jumping. The first move after a start does nothing either, unless it is at the value, since the unit has not told where the fader was.
+
+The [monitor window](#monitor-window) shows a mark next to the value of the fader:
+
+| Mark | Meaning |
+| --- | --- |
+| `^` | Move the fader up to reach the value |
+| `v` | Move the fader down to reach the value |
+| `?` | Move the fader, as its position is not known yet |
+| None | The fader controls the value |
+
 ### Behringer X-Touch Compact
 
 In MC mode, push the small encoders on the right for Track and Send, and turn the lowest two for Bank and Channel. Flip is below the master fader. The buttons in each channel are, from the top, Solo, Mute, Select and page.

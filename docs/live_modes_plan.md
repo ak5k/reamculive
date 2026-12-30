@@ -84,14 +84,20 @@ Select: effect   Mute: on/off   Rec: page   Bank: page
 - The last line lists the buttons that change with the mode.
 - The script has the text for faders, V-Pots and buttons in each mode. Everything else comes from the extension.
 
-## Step 3: faders without motors
+## Step 3: faders without motors (done)
 
-Today a fader without a motor makes the value jump on its first move after a bank or mode change, which can be loud. The extension can't detect motors, so add a "Motor faders" checkbox to the settings of the control surface, on by default. When it is off:
+A fader without a motor would make the value jump on its first move after a bank or mode change, which can be loud. The extension can't detect motors, so the settings of the control surface have a "Motor faders" checkbox, on by default. It is also for units with motors whose faders should stay still. When it is off:
 
+- The extension never moves a fader on its own, whatever changes in REAPER or on the unit. V-Pot rings, lights and the display keep their feedback, and `MCULive_SetFaderValue` still moves a fader, as the script asks for it.
+- The user's own moves are still sent back, also ignored ones, since a unit with motors pulls a released fader back to the last position it was sent.
 - A move only counts when the current value is at the fader's last position, or between its last and new position. Otherwise the fader does nothing until it reaches the value.
 - This needs no list of bank and mode changes, and also covers values that change in REAPER.
-- Allow for a small difference, as cheap faders have few steps.
-- The monitor shows `^` or `v` next to a value when the fader has to go up or down to reach it. `MCULive_GetFaderText` adds the mark.
+- A difference of one of 128 steps is allowed, as cheap faders have few steps.
+- While the position is unknown, such as after a start, only a move to the value counts.
+- An ignored fader does not count as touched, as REAPER would write automation for it.
+- The monitor shows `^` or `v` next to a value when the fader has to go up or down to reach it, and `?` while the position is unknown. `MCULive_GetFaderText` adds the mark.
+
+A change of the setting takes effect at once, without a restart: REAPER creates the surface again.
 
 V-Pots send steps and not positions, so they never jump.
 
@@ -175,7 +181,7 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 
 - Step 1: each button does its function, flip works in Sends mode, the lights follow the modes and not the play state, and a script can still pass a button to the action list or map it.
 - Step 2: the display text and the mode can be read in every mode, also without a MIDI output.
-- Step 3: a fader away from the value does nothing, takes over when it reaches or passes the value, and does so again after a bank change. With motors nothing changes.
+- Step 3: a fader away from the value does nothing, takes over when it reaches or passes the value, and does so again after a bank change. Without motors only the user's own moves are sent to the faders. With motors nothing changes.
 - Step 4: faders and V-Pots set the right parameter, paging stops at the first and last page, and changes made in REAPER reach the unit.
 - Step 4: no selected track, a track without effects, and an effect that is removed while it is shown.
 - Step 4: only the last of several units changes mode.
@@ -185,4 +191,4 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 5: an inserted EQ has the eight bands, and an EQ that is not installed inserts nothing and shows a message.
 - Step 5: each parameter of the three EQs, with fakes that have the names and ranges seen in REAPER.
 
-Then check each step on the BCF2000. Start by running `example.lua` there and noting what every button sends, also with Shift, to fill in the table above.
+Hardware checks are done once, on the X-Touch Compact, after all steps. They are not repeated on the BCF2000.

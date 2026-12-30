@@ -856,6 +856,372 @@ TEST_F(Surface, MotorDelayIsPartOfTheConfiguration)
     EXPECT_STREQ("24 9 3 3 0 0", units[3]->GetConfigString());
 }
 
+// Faders without motors
+
+#define NO_MOTORS            "0 9 0 0 8"
+#define NO_MOTORS_TOUCH_MODE "0 9 0 0 9"
+
+static int CountAllFaderMoves(const std::vector<Bytes>& messages)
+{
+    int count = 0;
+    for (const Bytes& message : messages)
+        if ((message[0] & 0xf0) == 0xe0)
+            count++;
+    return count;
+}
+
+static double VolumeAt(int faderPosition)
+{
+    return pow(10., (faderPosition / 16383. * 72. - 60.) / 20.); // the fake's curve
+}
+
+TEST_F(Surface, MotorSettingIsPartOfTheConfiguration)
+{
+    // The first versions saved the bits 2 and 4 for other options.
+    Start({"0 9 0 0 0", "8 9 1 1 7", "16 9 2 2 8", "24 9 3 3 9 250"});
+    EXPECT_STREQ("0 9 0 0 0 400", units[0]->GetConfigString());
+    EXPECT_STREQ("8 9 1 1 7 400", units[1]->GetConfigString());
+    EXPECT_STREQ("16 9 2 2 8 400", units[2]->GetConfigString());
+    EXPECT_STREQ("24 9 3 3 9 250", units[3]->GetConfigString());
+
+    const bool hasMotors[] = {true, true, false, false};
+    for (int i = 0; i < 4; i++)
+    {
+        units[i]->SetSurfaceVolume(GetFakeTrack(8 * i), 0.001);
+        fakeReaper.now += 1.;
+        Run();
+        EXPECT_EQ(hasMotors[i] ? 1 : 0, CountAllFaderMoves(TakeOutput(i))) << i;
+    }
+}
+
+TEST_F(Surface, WithoutMotorsNothingInReaperMovesAFader)
+{
+    Start({NO_MOTORS}, 12);
+    AddSend(0, 1, 0.5);
+    Track(8)->volume = 0.001;
+    Track(8)->pan = 1.;
+
+    units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5);
+    units[0]->SetSurfacePan(GetFakeTrack(0), 0.5);
+    units[0]->SetSurfaceVolume(GetMasterTrack(nullptr), 0.5);
+    // bank right, flip, page 1, flip back, select track 2, its sends, track 3
+    const int buttons[] = {0x2f, 0x32, 0x00, 0x32, 0x19, 0x29, 0x1a};
+    for (int button : buttons)
+        Button(0, button);
+    Button(0, 0x19);
+    int index = 0;
+    double volume = 0.25;
+    units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
+
+    Track(10)->name = "mcu live"; // moves the master fader to this track
+    TrackList_UpdateAllExternalSurfaces();
+    fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 5, fakeReaper.tracks.end());
+    TrackList_UpdateAllExternalSurfaces();
+
+    Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7}); // the unit was turned on
+    api.reset(0);
+    api.setDefault(0, false);
+    api.setDefault(0, true);
+    for (int i = 0; i < 3; i++)
+    {
+        fakeReaper.now += 1.;
+        Run();
+    }
+
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, CountAllFaderMoves(messages));
+    EXPECT_NE(-1, LastValue(messages, 0xb0, 0x30)) << "the V-Pots keep their feedback";
+    EXPECT_NE(-1, LastValue(messages, 0x90, 0x29)) << "the lights too";
+    EXPECT_NE("", LastText(messages, 0)) << "and the display";
+}
+
+TEST_F(Surface, WithoutMotorsEveryMoveIsSentBackOnce)
+{
+    const char* configs[] = {NO_MOTORS, NO_MOTORS_TOUCH_MODE};
+    for (const char* config : configs)
+    {
+        SCOPED_TRACE(config);
+        Start({config}, 4);
+        const int faders[] = {0, 7, 8}; // a track, none, and the master
+        for (int fader : faders)
+        {
+            SCOPED_TRACE(fader);
+            const int positions[] = {1000, 16383}; // away from the value, and past it
+            for (int position : positions)
+            {
+                Fader(0, fader, position);
+                fakeReaper.now += 5.;
+                Run();
+                std::vector<Bytes> messages = TakeOutput(0);
+                EXPECT_EQ(1, CountAllFaderMoves(messages));
+                EXPECT_EQ(position, LastFader(messages, fader));
+            }
+        }
+        Button(0, 0x29);
+        Fader(0, 0, 3000); // has no send
+        EXPECT_EQ(3000, LastFader(TakeOutput(0), 0));
+        api.setDefault(0, false);
+        Fader(0, 0, 4000);
+        std::vector<Bytes> messages = TakeOutput(0);
+        EXPECT_EQ(1, CountAllFaderMoves(messages));
+        EXPECT_EQ(4000, LastFader(messages, 0));
+        TearDown();
+        units.clear();
+    }
+}
+
+TEST_F(Surface, WithoutMotorsAFaderTakesOverWhenItReachesTheValue)
+{
+    Start({NO_MOTORS});
+    const int faders[] = {0, 8};
+    double* volumes[] = {&Track(0)->volume, &fakeReaper.master.volume};
+    for (int i = 0; i < 2; i++)
+    {
+        SCOPED_TRACE(faders[i]);
+        double* volume = volumes[i];
+        Fader(0, faders[i], 1000);
+        Fader(0, faders[i], 12000);
+        EXPECT_EQ(1., *volume) << "below the value";
+        Fader(0, faders[i], 14000);
+        EXPECT_NEAR(VolumeAt(14000), *volume, 1e-6) << "passed it on the way up";
+        Fader(0, faders[i], 9000);
+        EXPECT_NEAR(VolumeAt(9000), *volume, 1e-6) << "follows, however fast";
+
+        *volume = VolumeAt(4000); // changed in REAPER
+        Fader(0, faders[i], 8900);
+        Fader(0, faders[i], 5000);
+        EXPECT_NEAR(VolumeAt(4000), *volume, 1e-6) << "above the value";
+        Fader(0, faders[i], 3000);
+        EXPECT_NEAR(VolumeAt(3000), *volume, 1e-6) << "passed it on the way down";
+    }
+}
+
+TEST_F(Surface, WithoutMotorsTheFirstMoveCountsOnlyAtTheValue)
+{
+    Start({NO_MOTORS});
+    Fader(0, 0, UNITY + 1000);
+    EXPECT_EQ(1., Track(0)->volume) << "may have come from anywhere";
+    Fader(0, 1, UNITY + 100);
+    EXPECT_NEAR(VolumeAt(UNITY + 100), Track(1)->volume, 1e-6);
+
+    // A unit that was turned on again can have its faders anywhere.
+    Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7});
+    Fader(0, 1, 5000);
+    EXPECT_NEAR(VolumeAt(UNITY + 100), Track(1)->volume, 1e-6);
+}
+
+TEST_F(Surface, WithoutMotorsAFaderWithFewStepsReachesTheEnds)
+{
+    Start({NO_MOTORS});
+    Track(0)->volume = 4.; // +12 dB, at the top of the fake's curve
+    Track(1)->volume = 0.;
+    Fader(0, 0, 127 << 7); // the highest of 128 steps
+    EXPECT_NEAR(VolumeAt(127 << 7), Track(0)->volume, 1e-6);
+    Fader(0, 1, 1 << 7);
+    EXPECT_NEAR(VolumeAt(1 << 7), Track(1)->volume, 1e-6);
+}
+
+TEST_F(Surface, WithoutMotorsAFaderHasToReachTheValueOfEachBank)
+{
+    Start({NO_MOTORS});
+    Track(8)->volume = VolumeAt(4000);
+    Fader(0, 0, UNITY);
+    Fader(0, 0, 13000);
+    EXPECT_NEAR(VolumeAt(13000), Track(0)->volume, 1e-6);
+    Button(0, 0x2f);
+    Fader(0, 0, 12900);
+    EXPECT_NEAR(VolumeAt(4000), Track(8)->volume, 1e-6);
+    Fader(0, 0, 3000);
+    EXPECT_NEAR(VolumeAt(3000), Track(8)->volume, 1e-6);
+    Button(0, 0x2e);
+    Fader(0, 0, 3100);
+    EXPECT_NEAR(VolumeAt(13000), Track(0)->volume, 1e-6);
+    Fader(0, 0, 13100);
+    EXPECT_NEAR(VolumeAt(13100), Track(0)->volume, 1e-6);
+}
+
+TEST_F(Surface, WithoutMotorsFlippedFadersReachThePan)
+{
+    Start({NO_MOTORS});
+    Track(0)->pan = 0.5; // 1/4 of the range, as the left is up
+    Button(0, 0x32);
+    Fader(0, 0, 10000);
+    Fader(0, 0, 5000);
+    EXPECT_EQ(0.5, Track(0)->pan);
+    Fader(0, 0, 3000);
+    EXPECT_NEAR(1. - 3000 / 8191.5, Track(0)->pan, 1e-6);
+    EXPECT_EQ(1., Track(0)->volume);
+
+    Button(0, 0x32);
+    Fader(0, 0, 3100);
+    EXPECT_EQ(1., Track(0)->volume) << "controls the volume again";
+}
+
+TEST_F(Surface, WithoutMotorsFadersReachTheSend)
+{
+    Start({NO_MOTORS});
+    AddSend(0, 20, VolumeAt(4000)); // panned 0.25 to the right, 3/8 of the range
+    Track(0)->hardwareOutputCount = 1;
+    Track(20)->isSelected = true;
+    Fader(0, 0, UNITY);
+    Button(0, 0x29);
+    Fader(0, 0, 13000);
+    EXPECT_NEAR(VolumeAt(4000), Track(0)->sends[0].volume, 1e-6);
+    Fader(0, 0, 3900);
+    EXPECT_NEAR(VolumeAt(3900), Track(0)->sends[0].volume, 1e-6);
+    Button(0, 0x32);
+    Fader(0, 0, 4000);
+    EXPECT_EQ(0.25, Track(0)->sends[0].pan);
+    Fader(0, 0, 7000);
+    EXPECT_NEAR(1. - 7000 / 8191.5, Track(0)->sends[0].pan, 1e-6);
+    EXPECT_NEAR(1., Track(0)->volume, 1e-3);
+}
+
+TEST_F(Surface, WithoutMotorsAFaderFollowsAutomationOnlyWhenItIsThere)
+{
+    Start({NO_MOTORS});
+    Fader(0, 0, UNITY);
+    fakeReaper.automationGain = 0.5; // REAPER now shows 6 dB less, at 12288
+    Fader(0, 0, 13500);
+    EXPECT_NEAR(1., Track(0)->volume, 1e-3);
+    Fader(0, 0, 12200);
+    EXPECT_NEAR(VolumeAt(12200), Track(0)->volume, 1e-6);
+}
+
+TEST_F(Surface, WithoutMotorsTouchModeStillIgnoresUntouchedFaders)
+{
+    Start({NO_MOTORS_TOUCH_MODE});
+    Fader(0, 0, 13000);
+    Fader(0, 0, 14000);
+    EXPECT_EQ(1., Track(0)->volume) << "passed the value without a touch";
+    fakeReaper.refreshCount = 0;
+    fakeReaper.now += 1.;
+    Run();
+    EXPECT_EQ(0, fakeReaper.refreshCount) << "there is no motor to bring back";
+    Button(0, 0x68, PRESS);
+    Fader(0, 0, 14500);
+    EXPECT_EQ(1., Track(0)->volume) << "moves on from 14000";
+    Fader(0, 0, 13500);
+    EXPECT_NEAR(VolumeAt(13500), Track(0)->volume, 1e-6);
+}
+
+TEST_F(Surface, AFaderAwayFromTheValueDoesNotCountAsTouched)
+{
+    // REAPER writes automation for a touched fader, also when it doesn't move.
+    Start({NO_MOTORS});
+    MediaTrack* track = GetFakeTrack(0);
+    Fader(0, 0, 5000);
+    EXPECT_FALSE(units[0]->GetTouchState(track, 0));
+    Fader(0, 0, 14000);
+    EXPECT_TRUE(units[0]->GetTouchState(track, 0));
+    fakeReaper.now += 4.;
+    EXPECT_FALSE(units[0]->GetTouchState(track, 0)) << "no sensor";
+
+    Button(0, 0x69, PRESS);
+    Fader(0, 1, 5000);
+    EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(1), 0));
+    Fader(0, 1, 14000);
+    fakeReaper.now += 60.;
+    EXPECT_TRUE(units[0]->GetTouchState(GetFakeTrack(1), 0));
+}
+
+TEST_F(Surface, MasterFaderTouchSurvivesADeletedOutputTrack)
+{
+    Start({NO_MOTORS}, 20);
+    Track(10)->name = "mcu live";
+    Track(10)->volume = 0.001;
+    TrackList_UpdateAllExternalSurfaces();
+    Fader(0, 8, UNITY);
+    MediaTrack* master = GetMasterTrack(nullptr);
+    EXPECT_FALSE(units[0]->GetTouchState(master, 0)) << "away from the output track";
+    fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 10);
+    EXPECT_TRUE(units[0]->GetTouchState(master, 0)) << "before the next Run()";
+}
+
+TEST_F(Surface, ScriptsMoveFadersAlsoWithoutMotors)
+{
+    Start({NO_MOTORS});
+    Fader(0, 0, 13000);
+    TakeOutput(0);
+    EXPECT_EQ(16383, api.setFaderValue(0, 0, 1., 0));
+    EXPECT_EQ(16383, LastFader(TakeOutput(0), 0));
+    // With a motor the fader is at the top now, and without one still at 13000.
+    Fader(0, 0, 16300);
+    EXPECT_EQ(1., Track(0)->volume);
+    Fader(0, 0, 13500);
+    EXPECT_NEAR(VolumeAt(13500), Track(0)->volume, 1e-6);
+}
+
+TEST_F(Surface, MotorsGoToTheValuesWhenTheyAreTurnedOnAgain)
+{
+    Start({NO_MOTORS});
+    Fader(0, 0, 1000);
+    Track(1)->volume = VolumeAt(4000);
+
+    // REAPER applies new settings by creating the surface again.
+    fakeReaper.surfaces.clear();
+    delete units[0];
+    units[0] = ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", nullptr);
+    fakeReaper.surfaces = units;
+    TrackList_UpdateAllExternalSurfaces();
+    fakeReaper.now += 1.;
+    Run();
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(UNITY, LastFader(messages, 0));
+    EXPECT_EQ(4000, LastFader(messages, 1));
+    EXPECT_EQ(UNITY, LastFader(messages, 8));
+    Fader(0, 0, 0);
+    EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "a motor fader is always at the value";
+}
+
+TEST_F(Surface, FaderTextShowsTheWayToTheValueWithoutAMotor)
+{
+    Start({NO_MOTORS}, 8);
+    EXPECT_EQ("0.0 ?", GetFaderText(0, 0)) << "the position is unknown";
+    EXPECT_EQ("0.0 ?", GetFaderText(0, 8)) << "the master";
+    Fader(0, 0, 5000);
+    EXPECT_EQ("0.0 ^", GetFaderText(0, 0));
+    Fader(0, 0, UNITY);
+    EXPECT_EQ("0.0", GetFaderText(0, 0));
+    Fader(0, 0, 12000);
+    EXPECT_EQ("-7.3", GetFaderText(0, 0));
+
+    Track(0)->volume = VolumeAt(5000); // changed in REAPER
+    EXPECT_EQ("-38.0v", GetFaderText(0, 0));
+    Button(0, 0x32);
+    EXPECT_EQ("C v", GetFaderText(0, 0)) << "the center is at 8192";
+    Track(0)->pan = -1.;
+    EXPECT_EQ("100L ^", GetFaderText(0, 0)) << "the left is up";
+    Button(0, 0x32);
+    Fader(0, 0, 16383);
+    api.reset(0);
+    EXPECT_EQ("-38.0?", GetFaderText(0, 0)) << "unknown again";
+
+    Button(0, 0x29);
+    EXPECT_EQ("", GetFaderText(0, 0)) << "has no send";
+}
+
+TEST_F(Surface, FaderTextWithAMarkLeavesRoomBetweenTheStrips)
+{
+    Start({NO_MOTORS});
+    Fader(0, 0, 16383);
+    const struct
+    {
+        double db;
+        const char* text;
+    } cases[] = {
+        {   0.,  "0.0 v"},
+        { -99.9, "-99.9v"},
+        {-120.3, "-120 v"},
+        {-150.,  "-inf v"}
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        Track(0)->volume = pow(10., cases[i].db / 20.);
+        EXPECT_EQ(cases[i].text, GetFaderText(0, 0));
+    }
+}
+
 // Display
 
 TEST_F(Surface, TrackNameIsOneMessageOfSevenCharacters)

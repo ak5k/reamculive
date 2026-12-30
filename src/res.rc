@@ -86,18 +86,16 @@ BEGIN
                     WS_TABSTOP
     RTEXT           "Surface offset (tracks):",IDC_EDIT1_LBL,4,37,72,8
     EDITTEXT        IDC_EDIT1,81,36,24,12,ES_AUTOHSCROLL
-    RTEXT           "Motor delay (ms):",IDC_EDIT2_LBL,4,53,72,8
-    EDITTEXT        IDC_EDIT2,81,52,24,12,ES_AUTOHSCROLL
+    CONTROL         "Motor faders (turn off for faders without motors, or to keep them still)",
+                    IDC_CHECK2,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,53,
+                    260,10
+    RTEXT           "Motor delay (ms):",IDC_EDIT2_LBL,4,69,72,8
+    EDITTEXT        IDC_EDIT2,81,68,24,12,ES_AUTOHSCROLL
     LTEXT           "until a fader follows REAPER; 0 = off",IDC_EDIT2_LBL2,
-                    110,53,150,8
+                    110,69,150,8
     CONTROL         "Ignore fader moves when fader is not being touched",
-                    IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,67,
-                    177,10
-//  CONTROL         "Map F1-F8 to go to markers",IDC_CHECK2,"Button",
-//                  BS_AUTOCHECKBOX | WS_TABSTOP,4,78,102,10
-//  CONTROL         "Ignore global bank offsets (always map to tracks specified)",
-//                  IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,89,
-//                  199,10
+                    IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,85,
+                    260,10
 END
 
 /////////////////////////////////////////////////////////////////////////////
