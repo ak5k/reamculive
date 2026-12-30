@@ -41,6 +41,10 @@
 
 Pushing a V-Pot does nothing. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, Play is tap tempo and the arrow buttons scroll.
 
+### Behringer X-Touch Compact
+
+In MC mode the unit has no buttons for sends, flip and banks. [x_touch_compact.lua](scripts/x_touch_compact.lua) puts them on the transport buttons: Loop is Send, Record is Flip, and Rewind and Forward are Bank left and right. The script explains how to run it whenever REAPER starts. The buttons in each channel are, from the top, Solo, Mute, Select and page.
+
 ## ReaScript API
 
 REAPER's ReaScript documentation describes each function:

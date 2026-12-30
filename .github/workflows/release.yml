@@ -251,5 +251,6 @@ jobs:
             release-artifacts/**/*.so
             release-artifacts/**/*.dylib
             scripts/example.lua
+            scripts/x_touch_compact.lua
           fail_on_unmatched_files: true
           overwrite_files: true
