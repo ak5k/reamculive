@@ -17,7 +17,7 @@ Not goals: play, stop and record on the unit, mixing while in Plug-in mode, and 
 | Track | Track `0x28`, or press the current mode again | Exists |
 | Sends | Send `0x29`, Rewind `0x5b` | Exists |
 | Plug-in | Plug-in `0x2b`, Forward `0x5c` | Exists |
-| EQ | EQ `0x2c`, Record `0x5f` | New; Plug-in mode on the first EQ of the track |
+| EQ | EQ `0x2c`, Record `0x5f` | Exists; Plug-in mode on the first EQ of the track |
 
 Pan `0x2a` and Instrument `0x2d` stay free for scripts.
 
@@ -50,7 +50,7 @@ Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-conten
 | Forward | `0x5c` | Plug-in | Plug-in mode is on |
 | Stop | `0x5d` | Flip | Flip is on |
 | Play | `0x5e` | Tap tempo | Off |
-| Record | `0x5f` | EQ, free until step 5 | The shown effect is an EQ |
+| Record | `0x5f` | EQ | The shown effect is an EQ |
 | Marker | `0x54` | Bank left | Off |
 | Nudge | `0x55` | Bank right | Off |
 
@@ -137,14 +137,15 @@ Seen in REAPER 7.86, and why it is built this way:
 - The step sizes are in the units of the plug-in, and not normalized. JSFX report the resolution of continuous parameters as their step, such as 0.01 dB, so a step below half a percent of the range counts as none.
 - REAPER's own Bypass and Delta round to 0 or 1 and report no step. A V-Pot therefore goes on from the value it wanted, and turns them on in the middle of the range.
 
-## Step 5: EQ
+## Step 5: EQ (done)
 
 The EQ button shows the first supported EQ of the selected track in Plug-in mode. The supported EQs are ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson, "nitsuj").
 
 - When the track has none, the button inserts one at the end of the effect chain. This can be undone.
 - A setting chooses which EQ is inserted: ReaEQ (default), Pro-Q 4 or ReEQ2.
 - After changing tracks, the first EQ of the new track is shown. Nothing is inserted then: the strips stay blank until the EQ button is pressed.
-- When an EQ is shown, pressing the button again goes back to tracks.
+- When an EQ is shown, pressing the button again goes back to tracks, however the EQ was reached.
+- Choosing another effect with Select ends this: after that, changing tracks shows the first effect, as in Plug-in mode.
 - These EQs have the same layout when they are reached with the Plug-in button.
 
 A page is one band, with its eight most common parameters on the V-Pots. Rec arm chooses band 1 to 8, and Bank goes to the previous or next band. Select, Mute and Channel work as in Plug-in mode.
@@ -155,9 +156,9 @@ A page is one band, with its eight most common parameters on the V-Pots. Rec arm
 | 2 | Gain, -12 to 12 dB | Yes | Yes | Yes |
 | 3 | Q | Bandwidth in octaves | Yes | Yes |
 | 4 | Type | Yes | Yes | Yes |
-| 5 | Slope | No | Yes | Yes |
-| 6 | Dynamic range | No | Yes | Yes |
-| 7 | Dynamic threshold | No | Yes | Yes |
+| 5 | Slope | No | Yes | Only cuts |
+| 6 | Dynamic range | No | Yes | Only bells and shelves |
+| 7 | Dynamic threshold | No | Yes | Only bells and shelves |
 | 8 | Band on or off | Yes | Yes | Yes |
 
 The faders are the gain of bands 1 to 8, from -12 to 12 dB with 0 dB in the middle. Moving a fader chooses its band, so the V-Pots follow.
@@ -176,14 +177,22 @@ Every inserted EQ starts with the same eight bands, which do not change the soun
 
 When the EQ in the setting is not installed, nothing is inserted, and the display and the monitor say so.
 
-Bands that the user has made are shown as they are, and are never changed by showing them. Turning on an unused band adds it.
+Bands that the user has made are shown as they are, and are never changed by showing them. Turning on an unused band adds it as a bell at 0 dB, whatever it was before. ReaEQ has only the bands that were added, so its last band is the first unused one.
 
-Seen in REAPER 7.86:
+The mode of the API stays 4. `MCULive_GetMode` also returns the chosen band, so that the monitor can show "EQ" and which bands the faders are.
 
-- ReaEQ starts with five bands: low shelf, two bells, high shelf and a high pass that is off. REAPER has functions for its bands, such as `TrackFX_GetEQParam`, and `TrackFX_SetEQParam` adds a band of a missing type.
-- Pro-Q 4 has 24 bands, all unused at first. The parameters are named `Band 1 Used`, `Band 1 Frequency` and so on. Its gain goes from -30 to 30 dB.
-- ReEQ2 2.4 has 16 bands, all off at first. The parameters are named `Filter1 Mode`, `Filter1 Frequency` and so on. REAPER shows frequency, Q and slope as plain numbers, such as 50.81, so the extension has to convert them to Hz, Q and dB per octave. A dynamic range only works when `Filter1 Dynamic` is also on.
-- Find parameters by name and not by number, as the numbers can change between versions.
+Seen in REAPER 7.86, and why it is built this way:
+
+- An EQ is found by its `fx_ident`, which holds the file name of a JSFX or the ID of a VST. It stays the same when the user renames the effect or installs it in another folder. It is empty while an effect is offline, so then the name has to do.
+- `TrackFX_AddByName` also finds an ID, such as `VST:<1919247729` for ReaEQ, and a JSFX by its file name in any folder. It can also add a JSFX whose file is gone, so the extension checks that the new effect has bands.
+- A freshly inserted EQ with the eight bands changes the level of noise by 0.0000 dB. The remaining difference is below -160 dB for Pro-Q 4 and ReEQ2, and nothing for ReaEQ.
+- ReaEQ starts with five bands: low shelf, two bells, high shelf and a high pass that is off. New bands always go to the end. The types can be changed with `BANDTYPE0` and so on, so all eight starting bands and their order are possible.
+- A parameter that `TrackFX_SetEQParam` has set ignores `TrackFX_SetParam` until its window opens or the effect is loaded again. The extension therefore uses it only to add bands, and asks for a parameter that doesn't exist.
+- REAPER makes no undo step for `BANDTYPE0`, `BANDENABLED0` or an added band until a parameter is set. The extension therefore sets the global gain to the value it already has.
+- The parameter for the gain of ReaEQ goes from -inf to 12 dB. More is only possible in its window.
+- Pro-Q 4 has 24 bands, all unused at first. The parameters are named `Band 1 Used`, `Band 1 Frequency` and so on. Its gain goes from -30 to 30 dB. A dynamic range is in effect at once, as `Band 1 Dynamics Enabled` is on at first. With `Band 1 Dynamics Auto` at 0 it ignores the threshold.
+- ReEQ2 2.4 has 16 bands, all off at first, and the first one has 8 dB. The parameters are named `Filter1 Mode`, `Filter1 Frequency` and so on. REAPER shows frequency, Q and slope as plain numbers, such as 50.81, so the extension converts them with the scales in `ReEQ2.jsfx`. A dynamic range only works when `Filter1 Dynamic` is also on. The slope of its bells and shelves is not a parameter.
+- Parameters are found by name and not by number, as the numbers can change between versions.
 
 ## Tests
 

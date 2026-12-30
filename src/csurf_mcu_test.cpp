@@ -1,4 +1,4 @@
-#include "testing/fake_reaper.h"
+#include "testing/fake_equalizers.h"
 //
 #include "csurf.h"
 
@@ -24,7 +24,7 @@ struct ScriptApi
     int (*getFaderText)(int, int, char*, int);
     double (*getFaderValue)(int, int, int);
     int (*getMidiMessage)(int, int, int*, int*, int*, int*, char*, int);
-    int (*getMode)(int, bool*);
+    int (*getMode)(int, bool*, int*);
     int (*map)(int, int, int, bool);
     int (*reset)(int);
     int (*sendMidiMessage)(int, int, int, int, const char*, int);
@@ -220,13 +220,23 @@ protected:
     int GetMode(int device)
     {
         bool isFlip = false;
-        return api.getMode(device, &isFlip);
+        int band = 0;
+        return api.getMode(device, &isFlip, &band);
+    }
+
+    int GetEqBand(int device)
+    {
+        bool isFlip = false;
+        int band = 0;
+        api.getMode(device, &isFlip, &band);
+        return band;
     }
 
     bool IsFlipped(int device)
     {
         bool isFlip = false;
-        api.getMode(device, &isFlip);
+        int band = 0;
+        api.getMode(device, &isFlip, &band);
         return isFlip;
     }
 
@@ -447,8 +457,10 @@ TEST_F(Surface, UnknownDevicesAreRejected)
         api.setDefault(device, false);
         api.setDisplay(device, 0, "x", 1);
         bool isFlip = true;
-        EXPECT_EQ(-1, api.getMode(device, &isFlip));
+        int band = 1;
+        EXPECT_EQ(-1, api.getMode(device, &isFlip, &band));
         EXPECT_FALSE(isFlip);
+        EXPECT_EQ(0, band);
         char text[1024] = "old";
         EXPECT_EQ(-1, api.getDisplay(device, text, sizeof(text)));
         EXPECT_STREQ("", text);
@@ -1619,18 +1631,6 @@ TEST_F(Surface, TransportButtonsHaveLiveFunctions)
     Button(0, 0x5b);
     Fader(0, 0, 0);
     EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "back to tracks";
-}
-
-TEST_F(Surface, RecordDoesNothing)
-{
-    StartOneUnit();
-    Button(0, 0x5f);
-    EXPECT_EQ(std::vector<int>(), fakeReaper.commands);
-    EXPECT_EQ(0, fakeReaper.jogSteps);
-    std::vector<Bytes> messages = TakeOutput(0);
-    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x29)) << "the mode stays";
-    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x2b)) << "the mode stays";
-    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x32)) << "flip stays";
 }
 
 TEST_F(Surface, TransportButtonsAreNotPassedToActions)
@@ -2999,4 +2999,488 @@ TEST_F(PluginMode, ResetUnitsShowTheEffectAgain)
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x2b));
     EXPECT_EQ(6, LastValue(messages, 0xb0, 0x30));
     EXPECT_EQ(8192, LastFader(messages, 0));
+}
+
+// EQs in plug-in mode
+
+#define EQ            0x2c
+#define CONFIG_PRO_Q4 "0 9 0 0 32"
+#define CONFIG_REEQ2  "0 9 0 0 64"
+
+class EqMode : public PluginMode
+{
+protected:
+    // Track 1 is selected and has a compressor, a ReaEQ and a Pro-Q 4. Track 2 has a
+    // compressor and a ReEQ2, and track 3 has only a compressor. All EQs are installed.
+    void StartWithEqs(const char* config = "0 9 0 0 0")
+    {
+        Start({config}, 20);
+        AddEqs();
+        TakeOutput(0);
+    }
+
+    void AddEqs()
+    {
+        FakeEffect compressor = MakeEffect(9);
+        Track(0)->isSelected = true;
+        Track(0)->effects = {compressor, MakeReaEq(), MakeProQ4()};
+        Track(0)->effects[1].guid.Data1 = 501;
+        Track(0)->effects[2].guid.Data1 = 502;
+        Track(1)->effects = {MakeEffect(9), MakeReEq2()};
+        Track(1)->effects[1].guid.Data1 = 503;
+        Track(2)->effects = {MakeEffect(9)};
+        fakeReaper.installedEffects = {MakeReaEq(), MakeProQ4(), MakeReEq2()};
+    }
+
+    void Select(int track)
+    {
+        SetOnlyTrackSelected(GetFakeTrack(track));
+        Wait(1.);
+    }
+
+    // A row of the display without the spaces at its end
+    std::string GetRow(int row, int device = 0)
+    {
+        std::string text = GetDisplay(device).substr(row * 56, 56);
+        return text.substr(0, text.find_last_not_of(' ') + 1);
+    }
+
+    FakeEffect* ReaEq()
+    {
+        return &Track(0)->effects[1];
+    }
+
+    double Raw(FakeEffect* effect, const std::string& name)
+    {
+        return GetParameter(effect, name)->value;
+    }
+};
+
+TEST_F(EqMode, ButtonsShowTheFirstEqAndGoBack)
+{
+    const int buttons[] = {EQ, 0x5f};
+    for (int button : buttons)
+    {
+        StartWithEqs();
+        std::vector<double> before;
+        for (const FakeParameter& parameter : ReaEq()->parameters)
+            before.push_back(parameter.value);
+
+        Button(0, button);
+        Wait(1.);
+        EXPECT_EQ(4, GetMode(0));
+        EXPECT_EQ(1, GetEqBand(0));
+        EXPECT_EQ("Freq   Gain   BW     Type                        Band 1", GetRow(0));
+        EXPECT_EQ("100    0.0    0.80   LoShlf                      On", GetRow(1));
+        std::vector<Bytes> messages = TakeOutput(0);
+        EXPECT_EQ(1, LastValue(messages, 0x90, 0x2c));
+        EXPECT_EQ(1, LastValue(messages, 0x90, 0x5f));
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x19)) << "the second effect";
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x00)) << "band 1";
+
+        for (int i = 0; i < (int)before.size(); i++)
+            EXPECT_EQ(before[i], ReaEq()->parameters[i].value) << i;
+        EXPECT_EQ(3u, Track(0)->effects.size());
+        EXPECT_EQ(0u, fakeReaper.undoPoints.size());
+
+        Button(0, button);
+        EXPECT_EQ(1, GetMode(0));
+        EXPECT_EQ(0, GetEqBand(0));
+        messages = TakeOutput(0);
+        EXPECT_EQ(0, LastValue(messages, 0x90, 0x2c));
+        EXPECT_EQ(0, LastValue(messages, 0x90, 0x5f));
+        TearDown();
+        units.clear();
+    }
+}
+
+TEST_F(EqMode, ButtonInsertsTheEqOfTheSetting)
+{
+    const char* configs[] = {"0 9 0 0 0", CONFIG_PRO_Q4, CONFIG_REEQ2, "0 9 0 0 96"};
+    const std::string names[] = {"ReaEQ", "Pro-Q 4", "ReEQ2", "ReaEQ"};
+    for (int i = 0; i < 4; i++)
+    {
+        StartWithEqs(configs[i]);
+        SetOnlyTrackSelected(GetFakeTrack(2));
+        Button(0, EQ);
+        Wait(1.);
+        ASSERT_EQ(2u, Track(2)->effects.size()) << names[i];
+        EXPECT_NE(std::string::npos, Track(2)->effects[1].name.find(names[i]));
+        EXPECT_EQ(std::vector<std::string>{"Insert EQ"}, fakeReaper.undoPoints);
+        EXPECT_EQ("Off", GetRow(1).substr(49)) << "the low cut";
+        EXPECT_EQ(1, LastValue(TakeOutput(0), 0x90, 0x2c));
+        Button(0, EQ);
+        EXPECT_EQ(1, GetMode(0));
+        TearDown();
+        units.clear();
+    }
+}
+
+TEST_F(EqMode, SettingIsPartOfTheConfiguration)
+{
+    Start({"0 9 0 0 64 250"});
+    EXPECT_STREQ("0 9 0 0 64 250", units[0]->GetConfigString());
+}
+
+TEST_F(EqMode, AMissingEqIsReportedOnTheDisplay)
+{
+    StartWithEqs(CONFIG_PRO_Q4);
+    fakeReaper.installedEffects = {MakeReaEq()};
+    SetOnlyTrackSelected(GetFakeTrack(2));
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ("Pro-Q 4 is not installed", GetRow(0));
+    EXPECT_EQ("", GetRow(1));
+    EXPECT_EQ(1u, Track(2)->effects.size());
+    EXPECT_EQ(-1, GetEqBand(0));
+    TakeOutput(0);
+    TrackList_UpdateAllExternalSurfaces();
+    Wait(1.);
+    EXPECT_EQ("Pro-Q 4 is not installed", GetRow(0));
+
+    Select(3);
+    EXPECT_EQ("", GetRow(0));
+    Select(2);
+    EXPECT_EQ("", GetRow(0));
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ("Pro-Q 4 is not installed", GetRow(0));
+    Track(2)->effects.push_back(MakeReEq2());
+    Wait(1.);
+    EXPECT_EQ("Unused", GetRow(1).substr(49)) << "the EQ is there now";
+    EXPECT_EQ("Band 1", GetRow(0).substr(49));
+    Track(2)->effects.pop_back();
+    Wait(1.);
+    Button(0, EQ);
+    Button(0, 0x28);
+    Wait(1.);
+    EXPECT_EQ("Track  ", GetStripText(0, 0, 0)) << "the tracks are back";
+}
+
+TEST_F(EqMode, ChangingTracksShowsTheirEqAndInsertsNothing)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Button(0, 0x31); // channel right
+    Wait(1.);
+    EXPECT_EQ("Band 1", GetRow(0).substr(49));
+    EXPECT_EQ("Unused", GetRow(1).substr(49)) << "ReEQ2 on track 2";
+    TakeOutput(0);
+
+    Button(0, 0x31);
+    Wait(1.);
+    EXPECT_EQ("", GetRow(0));
+    EXPECT_EQ("", GetRow(1));
+    EXPECT_EQ(4, GetMode(0));
+    EXPECT_EQ(-1, GetEqBand(0)) << "waits for an EQ";
+    EXPECT_EQ(1u, Track(2)->effects.size());
+    EXPECT_EQ(0u, fakeReaper.undoPoints.size());
+    EXPECT_EQ(0, LastValue(TakeOutput(0), 0x90, 0x2c));
+    Fader(0, 0, 100);
+    EXPECT_EQ(0.5, Value(2, 0, 0));
+
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ(2u, Track(2)->effects.size()) << "the button inserts it";
+    EXPECT_EQ(1, GetEqBand(0));
+    Select(0);
+    EXPECT_EQ("LoShlf ", GetStripText(0, 1, 3)) << "ReaEQ on track 1";
+}
+
+TEST_F(EqMode, PluginModeStartsWithTheFirstEffectAlsoWhenAnEqWasShown)
+{
+    StartWithEqs();
+    Button(0, PLUGIN);
+    EXPECT_EQ(0, GetEqBand(0));
+    TakeOutput(0);
+    Button(0, 0x19); // select the ReaEQ
+    Wait(1.);
+    EXPECT_EQ(1, GetEqBand(0)) << "has the layout of an EQ";
+    EXPECT_EQ("LoShlf ", GetStripText(0, 1, 3));
+    EXPECT_EQ(1, LastValue(TakeOutput(0), 0x90, 0x5f));
+    Select(1);
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0)) << "the first effect";
+    EXPECT_EQ(0, LastValue(TakeOutput(0), 0x90, 0x5f));
+
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ(1, GetEqBand(0)) << "from another effect to the EQ";
+    Button(0, 0x18); // select the compressor
+    EXPECT_EQ(0, GetEqBand(0));
+    Select(0);
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0)) << "the first effect, as another one was chosen";
+    Button(0, 0x19);
+    Button(0, EQ);
+    EXPECT_EQ(1, GetMode(0)) << "back to tracks, however the EQ was reached";
+}
+
+TEST_F(EqMode, AnotherEqOnTheTrackStaysWithEqs)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Button(0, 0x1a); // the Pro-Q 4
+    Wait(1.);
+    EXPECT_EQ("Unused ", GetStripText(0, 1, 7));
+    Select(1);
+    EXPECT_EQ(1, GetEqBand(0));
+    EXPECT_EQ("Unused ", GetStripText(0, 1, 7)) << "the ReEQ2";
+}
+
+TEST_F(EqMode, FadersAreTheGainsOfTheBands)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Wait(1.);
+    std::vector<Bytes> messages = TakeOutput(0);
+    for (int i = 0; i < 8; i++)
+        EXPECT_EQ(FaderAt(0.5), LastFader(messages, i)) << "0 dB, also for the cut and unused bands";
+
+    Fader(0, 2, FaderAt(0.75));
+    EXPECT_EQ("6.0", GetFaderText(0, 2));
+    EXPECT_NEAR(0.4988, Raw(ReaEq(), "Gain-Band 3"), 1e-3) << "a quarter of the amplitude";
+    EXPECT_EQ(0.25, Raw(ReaEq(), "Gain-Band 2"));
+    Wait(0.1);
+    EXPECT_EQ(3, GetEqBand(0)) << "the fader chooses its band";
+    EXPECT_EQ("Band 3 ", GetStripText(0, 0, 7));
+    EXPECT_EQ("1k     ", GetStripText(0, 1, 0));
+    messages = TakeOutput(0);
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x02));
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x00));
+
+    std::vector<double> before;
+    for (const FakeParameter& parameter : ReaEq()->parameters)
+        before.push_back(parameter.value);
+    Fader(0, 4, 100); // the cut
+    Fader(0, 5, 200); // an unused band
+    EXPECT_EQ("", GetFaderText(0, 4));
+    EXPECT_EQ("", GetFaderText(0, 5));
+    EXPECT_EQ(3, GetEqBand(0));
+    for (int i = 0; i < (int)before.size(); i++)
+        EXPECT_EQ(before[i], ReaEq()->parameters[i].value) << i;
+    Wait(0.3); // the faders are still
+    Wait(1.);  // and so are the values
+    messages = TakeOutput(0);
+    EXPECT_EQ(FaderAt(0.5), LastFader(messages, 4)) << "goes back";
+    EXPECT_EQ(FaderAt(0.5), LastFader(messages, 5)) << "goes back";
+
+    GetParameter(ReaEq(), "Gain-Band 2")->value = 0.0625; // -12 dB
+    Wait(0.1);
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 1));
+}
+
+TEST_F(EqMode, ButtonsChooseTheBand)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Button(0, 0x03);
+    EXPECT_EQ(4, GetEqBand(0));
+    Wait(1.);
+    EXPECT_EQ("HiShlf ", GetStripText(0, 1, 3));
+    Button(0, 0x2f);
+    Button(0, 0x55);
+    EXPECT_EQ(6, GetEqBand(0)) << "the band to add";
+    Button(0, 0x2f);
+    Button(0, 0x07);
+    EXPECT_EQ(6, GetEqBand(0)) << "the last one";
+    Button(0, 0x54);
+    EXPECT_EQ(5, GetEqBand(0));
+    Button(0, 0x00);
+    Button(0, 0x2e);
+    EXPECT_EQ(1, GetEqBand(0));
+
+    Button(0, 0x1a); // the Pro-Q 4 with 24 bands
+    GetParameter(&Track(0)->effects[2], "Band 10 Used")->value = 1.;
+    Button(0, 0x07);
+    Button(0, 0x2f);
+    EXPECT_EQ(9, GetEqBand(0));
+    TakeOutput(0);
+    Button(0, 0x2f);
+    Wait(1.);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ("Band10 ", GetStripText(0, 0, 7));
+    EXPECT_EQ('1', LastValue(messages, 0xb0, 0x4b)) << "the number on the unit";
+    EXPECT_EQ('0', LastValue(messages, 0xb0, 0x4a));
+    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x01)) << "no light for band 10";
+    Fader(0, 1, FaderAt(1.));
+    EXPECT_NEAR(0.7, Raw(&Track(0)->effects[2], "Band 10 Gain"), 1e-3) << "faders are bands 9 to 16";
+    for (int i = 0; i < 30; i++)
+        Button(0, 0x2f);
+    EXPECT_EQ(24, GetEqBand(0));
+}
+
+TEST_F(EqMode, EncodersControlTheChosenBand)
+{
+    StartWithEqs();
+    Select(1);
+    FakeEffect* reEq2 = &Track(1)->effects[1];
+    GetParameter(reEq2, "Filter2 Mode")->value = 2.;
+    Button(0, EQ);
+    Button(0, 0x01);
+    Wait(1.);
+    EXPECT_EQ("Freq   Gain   Q      Type          Range  Thresh Band 2", GetRow(0)) << "no slope for a bell";
+    EXPECT_EQ("101    0.0    0.71   Bell          0.0    -24.0  On", GetRow(1));
+    TakeOutput(0);
+
+    Encoder(0, 1, 3);
+    EXPECT_NEAR(1.5, Raw(reEq2, "Filter2 Gain"), 1e-9);
+    Encoder(0, 3, -2);
+    EXPECT_EQ(2., Raw(reEq2, "Filter2 Type")) << "a low cut";
+    Encoder(0, 4, 1);
+    EXPECT_EQ(1., Raw(reEq2, "Filter2 Slope"));
+    Encoder(0, 1, 3); // a cut has no gain
+    EXPECT_NEAR(1.5, Raw(reEq2, "Filter2 Gain"), 1e-9);
+    Encoder(0, 7, -1);
+    EXPECT_EQ(1., Raw(reEq2, "Filter2 Mode"));
+    Wait(1.);
+    EXPECT_EQ("Freq          Q      Type   Slope                Band 2", GetRow(0));
+    EXPECT_EQ("101           0.71   LoCut  12                   Off", GetRow(1));
+    EXPECT_EQ(1, LastValue(TakeOutput(0), 0xb0, 0x37)) << "the ring of band on or off";
+    EXPECT_EQ(0., Raw(reEq2, "Filter1 Mode")) << "other bands stay";
+}
+
+TEST_F(EqMode, TurningTheLastEncoderAddsABand)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Button(0, 0x05);
+    Encoder(0, 7, 1);
+    Wait(1.);
+    EXPECT_EQ(6u, ReaEq()->bandTypes.size());
+    EXPECT_EQ("1k     0.0    2.00   Bell                        On", GetRow(1));
+    Fader(0, 5, FaderAt(1.));
+    EXPECT_EQ("12.0", GetFaderText(0, 5));
+    Button(0, 0x06);
+    EXPECT_EQ(7, GetEqBand(0)) << "the next one to add";
+}
+
+TEST_F(EqMode, WithoutMotorsAFaderHasToReachTheGain)
+{
+    StartWithEqs("0 9 0 0 8");
+    Button(0, EQ);
+    Fader(0, 1, FaderAt(0.2));
+    Fader(0, 1, FaderAt(0.3));
+    EXPECT_EQ(0.25, Raw(ReaEq(), "Gain-Band 2"));
+    EXPECT_EQ(1, GetEqBand(0)) << "only a move that counts chooses the band";
+    EXPECT_EQ("0.0 ^", GetFaderText(0, 1));
+    Fader(0, 1, FaderAt(0.625));
+    EXPECT_EQ("3.0", GetFaderText(0, 1));
+    EXPECT_EQ(2, GetEqBand(0));
+    Button(0, 0x01);
+    Encoder(0, 1, -10);
+    EXPECT_EQ("-2.0 v", GetFaderText(0, 1));
+}
+
+TEST_F(EqMode, AParameterIsHeldWhileItIsTouched)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    FakeParameter* gain = GetParameter(ReaEq(), "Gain-Band 2");
+    FakeParameter* frequency = GetParameter(ReaEq(), "Freq-Low Shelf");
+    Button(0, 0x69); // touches fader 2
+    Fader(0, 1, FaderAt(0.6));
+    Wait(10.);
+    EXPECT_TRUE(gain->isHeld);
+    Button(0, 0x69, RELEASE);
+    EXPECT_FALSE(gain->isHeld);
+    Button(0, 0x00);
+    Encoder(0, 0, 1);
+    EXPECT_TRUE(frequency->isHeld);
+    Wait(4.);
+    EXPECT_FALSE(frequency->isHeld);
+}
+
+TEST_F(EqMode, OnlyTheLastUnitShowsTheEq)
+{
+    StartTwoUnits();
+    AddEqs();
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ(1, GetMode(0));
+    EXPECT_EQ(0, GetEqBand(0));
+    EXPECT_EQ(4, GetMode(1));
+    EXPECT_EQ(1, GetEqBand(1));
+    EXPECT_EQ(1, LastValue(TakeOutput(0), 0x90, 0x2c)) << "all units have the light";
+    EXPECT_EQ(1, LastValue(TakeOutput(1), 0x90, 0x2c));
+    Select(2);
+    EXPECT_EQ(-1, GetEqBand(1));
+    EXPECT_EQ(0, LastValue(TakeOutput(0), 0x90, 0x2c));
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ(2u, Track(2)->effects.size());
+    EXPECT_EQ(1, GetEqBand(1));
+    Button(0, EQ);
+    EXPECT_EQ(1, GetMode(1));
+}
+
+TEST_F(EqMode, AnEqThatIsRemovedOrOfflineIsNotUsed)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Button(0, 0x02);
+    ReaEq()->isOffline = true;
+    Wait(1.);
+    EXPECT_EQ("", GetRow(0));
+    Fader(0, 0, 5000);
+    ReaEq()->isOffline = false;
+    Wait(1.);
+    EXPECT_EQ("Band 3 ", GetStripText(0, 0, 7)) << "the same band again";
+    EXPECT_EQ(0.25, Raw(ReaEq(), "Gain-Low Shelf"));
+
+    Track(0)->effects.erase(Track(0)->effects.begin() + 1);
+    Wait(1.);
+    EXPECT_EQ("Unused ", GetStripText(0, 1, 7)) << "the Pro-Q 4 is the first one now";
+    Track(0)->effects.pop_back();
+    TakeOutput(0);
+    Wait(1.);
+    EXPECT_EQ("", GetRow(0));
+    EXPECT_EQ(0, LastValue(TakeOutput(0), 0x90, 0x2c));
+}
+
+TEST_F(EqMode, RemovedBandsAreNotChosen)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    Button(0, 0x05);
+    ReaEq()->bandTypes.resize(2);
+    ReaEq()->areBandsOn.resize(2);
+    ReaEq()->parameters.erase(ReaEq()->parameters.begin() + 6, ReaEq()->parameters.begin() + 15);
+    Wait(1.);
+    EXPECT_EQ(3, GetEqBand(0));
+    EXPECT_EQ("Unused ", GetStripText(0, 1, 7));
+}
+
+TEST_F(EqMode, NothingHappensWithoutATrack)
+{
+    StartWithEqs();
+    Track(0)->isSelected = false;
+    Button(0, EQ);
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ(4, GetMode(0));
+    EXPECT_EQ("", GetRow(0));
+    EXPECT_EQ(0u, fakeReaper.undoPoints.size());
+    Button(0, PLUGIN);
+    EXPECT_EQ(1, GetMode(0));
+}
+
+TEST_F(EqMode, EqOnTheMasterTrack)
+{
+    StartWithEqs();
+    SetOnlyTrackSelected((MediaTrack*)&fakeReaper.master);
+    Button(0, EQ);
+    EXPECT_EQ(1u, fakeReaper.master.effects.size());
+    EXPECT_EQ(1, GetEqBand(0));
+}
+
+TEST_F(EqMode, ResetUnitsGetTheEqLightBack)
+{
+    StartWithEqs();
+    Button(0, EQ);
+    TakeOutput(0);
+    api.reset(0);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x2c));
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x5f));
+    EXPECT_EQ(1, GetEqBand(0));
 }

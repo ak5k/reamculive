@@ -5,6 +5,7 @@
 ** License: LGPL.
 */
 #include "csurf.h"
+#include "equalizer.h"
 #include "midi_inbox.h"
 #include "midi_message.h"
 #include "reascript_vararg.hpp"
@@ -63,6 +64,9 @@
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
 #define CONFIG_FLAG_MOTORS_OFF       8
 #define CONFIG_FLAG_EFFECT_WINDOW    16
+// The EQ to insert, from 0 for EQ_REAEQ
+#define CONFIG_EQ_SHIFT 5
+#define CONFIG_EQ_MASK  3
 
 #define DOUBLE_CLICK_SECONDS         0.250
 #define FAKE_TOUCH_SECONDS           3.0
@@ -100,7 +104,8 @@ enum
     TARGET_PAN,
     TARGET_SEND_VOLUME,
     TARGET_SEND_PAN,
-    TARGET_PARAMETER
+    TARGET_PARAMETER,
+    TARGET_EQ
 };
 
 namespace ReaMCULive
@@ -112,7 +117,8 @@ struct Target
     MediaTrack* track;
     int send; // counted as the control surface functions do
     int effect;
-    int parameter;
+    int parameter; // -1 for settings of an EQ that are not parameters
+    EqControl eq;  // for TARGET_EQ
 };
 
 // The last change of a parameter with one fader or V-Pot. The values are
@@ -358,6 +364,11 @@ static bool IsPan(int targetType)
     return targetType == TARGET_PAN || targetType == TARGET_SEND_PAN;
 }
 
+static bool IsEffectTarget(int targetType)
+{
+    return targetType == TARGET_PARAMETER || targetType == TARGET_EQ;
+}
+
 // Gets the value as REAPER shows it, with automation. Returns false when there
 // is none.
 static bool GetTargetValue(const Target* target, double* value)
@@ -381,6 +392,9 @@ static bool GetTargetValue(const Target* target, double* value)
     case TARGET_PARAMETER:
         *value = TrackFX_GetParamNormalized(target->track, target->effect, target->parameter);
         return *value >= 0;
+    case TARGET_EQ:
+        *value = GetEqPosition(&target->eq);
+        return true;
     }
     return false;
 }
@@ -432,6 +446,9 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
             text[--length] = 0;
         break;
     }
+    case TARGET_EQ:
+        GetEqText(&target->eq, text);
+        break;
     }
 }
 
@@ -441,9 +458,16 @@ static int GetTargetPos(const Target* target)
     double value = 0;
     if (!GetTargetValue(target, &value))
         return -1;
-    if (target->type == TARGET_PARAMETER)
+    if (IsEffectTarget(target->type))
         return normalizedToInt14(value);
     return IsPan(target->type) ? panToInt14(value) : volToInt14(value);
+}
+
+// Returns the kind of the EQ in the configuration.
+static int GetEqToInsert(int configFlags)
+{
+    int kind = EQ_REAEQ + (configFlags >> CONFIG_EQ_SHIFT & CONFIG_EQ_MASK);
+    return kind < EQ_KIND_COUNT ? kind : EQ_REAEQ;
 }
 
 static int GetLowestMode(int modemask)
@@ -502,7 +526,10 @@ public:
     ReaProject* m_effect_project = nullptr; // another one can be active since
     GUID m_effect_guid = {};
     HWND m_effect_window = nullptr; // null when it was not opened here
-    int m_parameter_page = 0;
+    int m_parameter_page = 0; // or the chosen band of an EQ
+    Equalizer m_equalizer = {}; // when the effect is one
+    bool m_is_following_eq = false; // shows the first EQ of the selected track, and not the first effect
+    MediaTrack* m_eq_missing_track = nullptr; // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
     signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
 
@@ -541,6 +568,16 @@ public:
         return m_flipmode && m_mode != MODE_PLUGIN;
     }
 
+    // The chosen band from 1, -1 while there is no EQ to show, or 0
+    int GetEqBand() const
+    {
+        if (m_mode != MODE_PLUGIN)
+            return 0;
+        if (m_equalizer.kind != EQ_NONE)
+            return m_parameter_page + 1;
+        return m_is_following_eq ? -1 : 0;
+    }
+
     // Returns 0 to 7, MASTER_FADER, or -1 when the track is not on this unit.
     int GetStripIndex(MediaTrack* track) const
     {
@@ -575,18 +612,11 @@ public:
     Target GetTarget(int control, int strip) const
     {
         bool isMaster = strip == MASTER_FADER;
+        if (m_mode == MODE_PLUGIN && !isMaster)
+            return GetEffectTarget(control, strip);
+
         bool isPan = (control == CONTROL_FADER) == IsFlipped();
         Target target = {};
-        if (m_mode == MODE_PLUGIN && !isMaster)
-        {
-            target.effect = GetEffectIndex();
-            target.parameter = m_parameter_page * STRIP_COUNT + strip;
-            if (target.effect < 0 || target.parameter >= GetParameterCount(m_effect_track, target.effect))
-                return target;
-            target.type = TARGET_PARAMETER;
-            target.track = m_effect_track;
-            return target;
-        }
         target.track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
         if (!target.track)
             return target;
@@ -603,6 +633,36 @@ public:
         return target;
     }
 
+    // The V-Pots control the chosen band of an EQ, and the faders the gains of the
+    // eight bands around it.
+    Target GetEffectTarget(int control, int strip) const
+    {
+        Target target = {};
+        int effect = GetEffectIndex();
+        int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
+        target.track = m_effect_track;
+        target.effect = effect;
+        if (m_equalizer.kind == EQ_NONE)
+        {
+            target.parameter = m_parameter_page * STRIP_COUNT + strip;
+            if (target.parameter < count)
+                target.type = TARGET_PARAMETER;
+            return target;
+        }
+
+        target.eq = {m_effect_track, effect, &m_equalizer, m_parameter_page, strip};
+        if (control == CONTROL_FADER)
+        {
+            target.eq.band += strip - m_parameter_page % STRIP_COUNT;
+            target.eq.control = EQ_GAIN;
+        }
+        if (count == 0 || count != m_equalizer.parameterCount || !HasEqControl(&target.eq))
+            return target;
+        target.type = TARGET_EQ;
+        target.parameter = GetEqParameter(&target.eq);
+        return target;
+    }
+
     // Whether a fader without a motor controls its value after a move between two
     // positions: it has reached the value, or a switch or stepped parameter has not
     // changed since the fader moved it.
@@ -612,7 +672,7 @@ public:
         int pos = GetTargetPos(&target);
         if (from < 0 || pos < 0)
             return false;
-        if (target.type == TARGET_PARAMETER)
+        if (IsEffectTarget(target.type))
         {
             const ParameterMove* move = &m_parameter_moves[CONTROL_FADER][fader];
             if (move->parameter == target.parameter
@@ -798,7 +858,9 @@ public:
         }
         if (AreMotorsOn() && m_midiout)
             SendMotor(fader, value);
-        if (target.type == TARGET_PARAMETER)
+        if (target.type == TARGET_EQ && target.eq.band != m_parameter_page)
+            SetParameterPage(target.eq.band);
+        if (IsEffectTarget(target.type))
             SetParameter(CONTROL_FADER, fader, &target, value / FADER_MAX);
         else
             SetTargetValue(&target, IsPan(target.type) ? int14ToPan(value) : int14ToVol(value), false);
@@ -816,13 +878,18 @@ public:
         double change = steps / 31.0;
         if (target.type == TARGET_PARAMETER)
             TurnParameter(encoder, &target, steps);
+        else if (target.type == TARGET_EQ)
+            TurnEq(encoder, &target, steps);
         else
             SetTargetValue(&target, IsPan(target.type) ? change : change * 11.0, true);
     }
 
     void SetParameter(int control, int strip, const Target* target, double value)
     {
-        TrackFX_SetParamNormalized(target->track, target->effect, target->parameter, value);
+        if (target->type == TARGET_EQ)
+            SetEqGain(&target->eq, value);
+        else
+            TrackFX_SetParamNormalized(target->track, target->effect, target->parameter, value);
         RememberMove(control, strip, target, value);
     }
 
@@ -833,8 +900,14 @@ public:
             ReleaseParameter(move, target->effect);
         move->parameter = target->parameter;
         move->wanted = wanted;
-        move->result = TrackFX_GetParamNormalized(target->track, target->effect, target->parameter);
+        GetTargetValue(target, &move->result);
         move->isHeld = true;
+    }
+
+    void TurnEq(int encoder, const Target* target, int steps)
+    {
+        TurnEqControl(&target->eq, steps);
+        RememberMove(CONTROL_ENCODER, encoder, target, GetEqPosition(&target->eq));
     }
 
     void TurnParameter(int encoder, const Target* target, int steps)
@@ -888,7 +961,7 @@ public:
                 if (move->isHeld && move->parameter == released->parameter)
                     return;
             }
-        if (effect >= 0)
+        if (effect >= 0 && released->parameter >= 0)
             TrackFX_EndParamEdit(m_effect_track, effect, released->parameter);
     }
 
@@ -908,20 +981,46 @@ public:
             }
     }
 
-    // Shows the first effect of the selected track in plug-in mode, unless the
-    // shown effect is still there.
+    // Shows the first effect or EQ of the selected track in plug-in mode, unless
+    // the shown one is still there.
     void FollowSelectedTrack()
     {
         bool isShowing = m_is_default && m_mode == MODE_PLUGIN;
         MediaTrack* track = isShowing ? GetSelectedTrack2(0, 0, true) : nullptr;
         if (!track || track != m_effect_track || GetEffectIndex() < 0)
-            ShowEffect(track, 0);
+            ShowEffect(track, track && m_is_following_eq ? FindEq(track) : 0);
+
+        // After adding or removing a band, or when the effect goes offline or online
+        int effect = GetEffectIndex();
+        if (effect >= 0 && GetParameterCount(m_effect_track, effect) != m_equalizer.parameterCount)
+            ReadEqualizer(effect);
+
+        if (m_eq_missing_track && (m_eq_missing_track != track || m_effect_track))
+        {
+            m_eq_missing_track = nullptr;
+            m_is_value_display_stale = true;
+        }
+    }
+
+    // Finds out whether the shown effect is an EQ, and what bands it has.
+    void ReadEqualizer(int effect)
+    {
+        bool wasEq = m_equalizer.kind != EQ_NONE;
+        m_equalizer = {};
+        if (effect >= 0)
+            DescribeEq(&m_equalizer, m_effect_track, effect);
+        if (m_equalizer.bandCount > 0)
+            m_parameter_page = std::min(m_parameter_page, m_equalizer.bandCount - 1);
+        ShowPage();
+        if (wasEq != (m_equalizer.kind != EQ_NONE))
+            for (CSurf_MCULive* mcu : g_mcu_list)
+                mcu->UpdateModeLeds();
     }
 
     // Shows nothing when there is no such effect.
     void ShowEffect(MediaTrack* track, int index)
     {
-        const GUID* guid = track ? TrackFX_GetFXGUID(track, index) : nullptr;
+        const GUID* guid = track && index >= 0 ? TrackFX_GetFXGUID(track, index) : nullptr;
         if (!guid && !m_effect_track)
             return;
 
@@ -932,7 +1031,7 @@ public:
         m_effect_project = EnumProjects(-1, nullptr, 0);
         m_effect_guid = guid ? *guid : GUID();
         m_parameter_page = 0;
-        ShowPage();
+        ReadEqualizer(guid ? index : -1);
 
         if (guid && (m_cfg_flags & CONFIG_FLAG_EFFECT_WINDOW) && !TrackFX_GetOpen(track, index))
         {
@@ -974,6 +1073,8 @@ public:
 
     int GetLastParameterPage() const
     {
+        if (m_equalizer.kind != EQ_NONE)
+            return std::max(m_equalizer.bandCount - 1, 0);
         int effect = GetEffectIndex();
         int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
         return std::max(count - 1, 0) / STRIP_COUNT;
@@ -996,7 +1097,56 @@ public:
     void OnEffectSelect(int index)
     {
         if (m_effect_track && index < TrackFX_GetCount(m_effect_track) && index != GetEffectIndex())
+        {
             ShowEffect(m_effect_track, index);
+            m_is_following_eq = m_is_following_eq && m_equalizer.kind != EQ_NONE;
+        }
+    }
+
+    // The unit whose effect the EQ button is for, or null
+    CSurf_MCULive* FindPluginUnit()
+    {
+        if (m_mode == MODE_PLUGIN)
+            return this;
+        for (CSurf_MCULive* mcu : g_mcu_list)
+            if (mcu->m_mode == MODE_PLUGIN && mcu->m_is_default)
+                return mcu;
+        return nullptr;
+    }
+
+    void OnEqButton()
+    {
+        CSurf_MCULive* mcu = FindPluginUnit();
+        if (mcu && mcu->m_equalizer.kind != EQ_NONE)
+        {
+            OnModeSet(MODE_PLUGIN); // goes back to the tracks
+            return;
+        }
+        if (!mcu)
+        {
+            OnModeSet(MODE_PLUGIN);
+            mcu = FindPluginUnit();
+        }
+        if (mcu)
+            mcu->ShowEq();
+    }
+
+    // Shows the first EQ of the selected track, and inserts one when there is none.
+    void ShowEq()
+    {
+        m_is_following_eq = true;
+        MediaTrack* track = GetSelectedTrack2(0, 0, true);
+        if (!track)
+            return;
+        int index = FindEq(track);
+        if (index < 0)
+            index = InsertEq(track, GetEqToInsert(m_cfg_flags));
+        ShowEffect(track, index);
+        if (index < 0)
+        {
+            m_eq_missing_track = track;
+            m_is_value_display_stale = true;
+        }
     }
 
     // Skips tracks that the mixer doesn't show.
@@ -1107,6 +1257,8 @@ public:
             mcu->m_modemask = modemask;
             memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due)); // for the old mode
             mcu->m_mode = GetLowestMode(mcu->m_is_split ? splitModes : modemask & g_mode_is_global);
+            if (mcu->m_mode != MODE_PLUGIN)
+                mcu->m_is_following_eq = false;
             mcu->UpdateModeLeds();
         }
         for (CSurf_MCULive* mcu : g_mcu_list)
@@ -1128,6 +1280,11 @@ public:
         SendButton(0x5b, isSends);
         SendButton(0x2b, isPlugin);
         SendButton(0x5c, isPlugin);
+        int isEq = 0;
+        for (const CSurf_MCULive* mcu : g_mcu_list)
+            isEq |= mcu->m_equalizer.kind != EQ_NONE;
+        SendButton(0x2c, isEq);
+        SendButton(0x5f, isEq);
         SendButton(0x32, IsFlipped() ? 1 : 0);
         SendButton(0x5d, IsFlipped() ? 1 : 0);
     }
@@ -1231,6 +1388,8 @@ public:
             OnModeSet(MODE_SENDS);
         else if (button == 0x5c) // forward
             OnModeSet(MODE_PLUGIN);
+        else if (button == 0x2c || button == 0x5f) // eq and record
+            OnEqButton();
         else if ((button >= 0x2e && button <= 0x31) || button == 0x54 || button == 0x55) // marker and nudge are for
                                                                                          // units without banks
             OnBankChannel(button & 1);
@@ -1703,7 +1862,7 @@ public:
         if (m_mode == MODE_PLUGIN)
         {
             page = m_parameter_page;
-            offset = page * STRIP_COUNT;
+            offset = m_equalizer.kind != EQ_NONE ? page : page * STRIP_COUNT;
         }
         if (m_page >= 0)
             SendButton(m_page, 0);
@@ -1841,6 +2000,7 @@ void CSurf_MCULive::RunPluginStrips()
 {
     int effect = GetEffectIndex();
     int count = effect < 0 ? 0 : TrackFX_GetCount(m_effect_track);
+    int unusedPos = m_equalizer.bandCount > 0 ? normalizedToInt14(0.5) : 0; // 0 dB for a band, or down
     for (int i = 0; i < STRIP_COUNT; i++)
     {
         // The value can differ from the position, as a switch is only on or off, so
@@ -1848,7 +2008,7 @@ void CSurf_MCULive::RunPluginStrips()
         if (!m_fader_touchstate[i] && m_now - m_fader_lasttouch[i] >= FADER_REPOS_SECONDS)
         {
             Target target = GetTarget(CONTROL_FADER, i);
-            MoveMotor(i, std::max(GetTargetPos(&target), 0)); // down when it is unused
+            MoveMotor(i, target.type ? GetTargetPos(&target) : unusedPos);
         }
 
         Target target = GetTarget(CONTROL_ENCODER, i);
@@ -1884,6 +2044,15 @@ void CSurf_MCULive::RunStripTexts()
     m_value_display_lastrun = m_now;
     m_is_value_display_stale = false;
 
+    if (m_eq_missing_track)
+    {
+        char message[DISPLAY_ROW_SIZE] = "";
+        snprintf(message, sizeof(message), "%s is not installed", GetEqKindName(GetEqToInsert(m_cfg_flags)));
+        if (isStale)
+            UpdateMackieDisplay(0, message, DISPLAY_SIZE);
+        return;
+    }
+
     char names[STRIP_COUNT][TEXT_SIZE] = {};
     int nameCount = 0;
     for (int i = 0; i < STRIP_COUNT; i++)
@@ -1893,13 +2062,18 @@ void CSurf_MCULive::RunStripTexts()
         GetTargetText(&target, text);
         WriteStripText(1, i, text, isStale);
         if (target.type == TARGET_PARAMETER)
-            TrackFX_GetParamName(target.track, target.effect, target.parameter, names[nameCount++], TEXT_SIZE);
+        {
+            TrackFX_GetParamName(target.track, target.effect, target.parameter, names[i], TEXT_SIZE);
+            nameCount = i + 1;
+        }
+        else if (target.type == TARGET_EQ)
+            GetEqControlName(&target.eq, names[i]);
     }
     if (m_mode != MODE_PLUGIN)
         return;
     int sharedSize = GetSharedWordsSize(names, nameCount);
     for (int i = 0; i < STRIP_COUNT; i++)
-        WriteStripText(0, i, i < nameCount ? names[i] + sharedSize : "", isStale);
+        WriteStripText(0, i, i < nameCount ? names[i] + sharedSize : names[i], isStale);
 }
 
 void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool isStale)
@@ -2126,6 +2300,9 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             CheckDlgButton(hwndDlg, IDC_CHECK2, BST_CHECKED);
         if (parms[4] & CONFIG_FLAG_EFFECT_WINDOW)
             CheckDlgButton(hwndDlg, IDC_CHECK3, BST_CHECKED);
+        for (int kind = EQ_REAEQ; kind < EQ_KIND_COUNT; kind++)
+            SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_ADDSTRING, 0, (LPARAM)GetEqKindName(kind));
+        SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_SETCURSEL, GetEqToInsert(parms[4]) - EQ_REAEQ, 0);
     }
     break;
     case WM_USER + 1024:
@@ -2142,6 +2319,9 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 cflags |= CONFIG_FLAG_MOTORS_OFF;
             if (IsDlgButtonChecked(hwndDlg, IDC_CHECK3))
                 cflags |= CONFIG_FLAG_EFFECT_WINDOW;
+            int eq = SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_GETCURSEL, 0, 0);
+            if (eq != CB_ERR)
+                cflags |= eq << CONFIG_EQ_SHIFT;
             snprintf(
                 (char*)lParam,
                 wParam,
@@ -2210,8 +2390,8 @@ static const char* defstring_Map =
     "tracks\". " //
     "Or remap button to another button if your MCU button layout doesnt play "
     "nicely with default MCULive mappings. "
-    "By default 0x00 .. 0x29, 0x2b, 0x2e .. 0x32, 0x54, 0x55 and 0x5b .. "
-    "0x5f are in use, though 0x5f does nothing yet. A command "
+    "By default 0x00 .. 0x29, 0x2b, 0x2c, 0x2e .. 0x32, 0x54, 0x55 and 0x5b .. "
+    "0x5f are in use. A command "
     "replaces the default function of a button, and command 0 brings it back. "
     "Button numbers are second column (prefixed with 0x) e.g. '90 5e' 0x5e for "
     "'transport : play', roughly. \n"
@@ -2692,19 +2872,23 @@ static int GetMIDIMessage(
 }
 
 static const char* defstring_GetMode =
-    "int\0int,bool*\0"
-    "device,isFlipOut\0"
+    "int\0int,bool*,int*\0"
+    "device,isFlipOut,eqBandOut\0"
     "Gets what the device controls: 1 = tracks, 2 = sends to the selected track, "
     "4 = the parameters of an effect on the selected track, "
     "0 = nothing, since a script has disabled the default operation, or -1 for "
     "an unknown device. Flip swaps the faders and the V-Pots, and is never on in "
-    "mode 4.";
+    "mode 4. When the effect in mode 4 is a supported EQ, eqBand is the band on the "
+    "V-Pots, counted from 1, and the faders are the gains of the eight bands around "
+    "it, such as 9 to 16. eqBand is -1 when the EQ button was used and the track has "
+    "no EQ, and otherwise 0.";
 
-static int GetMode(int device, bool* isFlipOut)
+static int GetMode(int device, bool* isFlipOut, int* eqBandOut)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     bool isDefault = mcu && mcu->m_is_default;
     *isFlipOut = isDefault && mcu->IsFlipped();
+    *eqBandOut = isDefault ? mcu->GetEqBand() : 0;
     if (!mcu)
         return -1;
     return isDefault ? mcu->m_mode : 0;

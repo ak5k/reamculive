@@ -23,6 +23,7 @@
     * Mute enables/disables send to selected target track.
     * V-Pots as send pans.
   * Any effect on the selected track, without setup, in [plug-in mode](#plug-in-mode).
+  * One layout for the bands of ReaEQ, FabFilter Pro-Q 4 and ReEQ2, with an [EQ button](#eqs).
   * Show/hide tracks from REAPER Mixer Control Panel (MCP).
   * If track with name containing words 'mcu' and 'live' is found, Master fader gets attached to it. The project remembers the track, also when it is renamed.
 
@@ -43,9 +44,9 @@
 | Marker, Nudge | Bank left, right |
 | Flip, Stop | Swap faders and V-Pots, also for sends |
 | Play | Tap tempo |
-| Record | Nothing yet |
+| EQ, Record | Faders and V-Pots control the first [EQ](#eqs) of the track, or insert one; press again for the tracks |
 
-The transport buttons have these functions because small units often lack the other ones. The Rewind light shows that sends are on, the Forward light shows plug-in mode, and the Stop light shows flip. No light shows whether REAPER plays or records.
+The transport buttons have these functions because small units often lack the other ones. The Rewind light shows that sends are on, the Forward light shows plug-in mode, the Stop light shows flip, and the Record light shows that the effect is an EQ. No light shows whether REAPER plays or records.
 
 Pushing a V-Pot does nothing, except in plug-in mode. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, the arrow buttons scroll.
 
@@ -72,9 +73,32 @@ The unit controls one effect on the selected track, starting with the first one.
 * In touch mode, REAPER writes automation while a fader is touched. A V-Pot, and a fader without a touch sensor, count as touched for three seconds after a move.
 * "Show the effect's window in plug-in mode" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or track, or leave plug-in mode. Windows that you have opened yourself stay open.
 
+### EQs
+
+ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson) have their own layout in plug-in mode, however you get there. The V-Pots control one band, and the faders are the gains of the bands.
+
+| Control | Function with an EQ |
+| --- | --- |
+| V-Pots 1 to 8 | Frequency, gain, Q, type, slope, dynamic range, dynamic threshold, and the band on or off |
+| Faders 1 to 8 | Gain of bands 1 to 8, from -12 to 12 dB; moving a fader chooses its band |
+| Rec arm 1 to 8 | Choose band 1 to 8; the light shows the band |
+| Bank left, right, or Marker, Nudge | Previous or next band |
+
+All other controls work as in plug-in mode.
+
+* The EQ button shows the first of these EQs on the selected track, and changes nothing in it. When there is none, it inserts one after the other effects. You can undo that in one step.
+* Choose the EQ to insert with "EQ button inserts" in the settings of the control surface. When it is not installed, the display says so.
+* An inserted EQ has eight bands that don't change the sound: a low cut that is off, a low shelf, four bells, a high shelf and a high cut that is off.
+* After changing the track, its first EQ is shown. When the track has none, the strips are blank until you press the EQ button.
+* A V-Pot is blank when the EQ or the type of the band doesn't have its parameter. ReaEQ has no slope and no dynamics, and a bandwidth in octaves instead of a Q. The slope of ReEQ2 is only for cuts.
+* An unused band shows "Unused". Turn V-Pot 8 to the right to add it, as a bell at 0 dB. In ReaEQ the first unused band is the last one that you can choose.
+* The fader of a cut or an unused band does nothing, and stays at 0 dB. From band 9 on, the faders are bands 9 to 16, and so on.
+* A gain outside the range of the fader stays until you move the fader.
+* Turning the dynamic range or threshold also turns on the dynamics of the band.
+
 ### Display
 
-The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB. In plug-in mode the rows show the names and values of the parameters. Units without a display can use the [monitor window](#monitor-window).
+The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB. In plug-in mode the rows show the names and values of the parameters, and the last strip of an EQ shows which band is chosen. Units without a display can use the [monitor window](#monitor-window).
 
 ### Motor delay
 

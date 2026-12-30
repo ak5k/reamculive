@@ -13,19 +13,26 @@ local modes = {
   [4] = { name = "PLUG-IN", faders = "parameter", vpots = "parameter",
           buttons = "Select: effect   Mute: on/off   Rec: page   Bank: page" },
 }
+-- Mode 4 while the effect is a supported EQ
+local eq = { name = "EQ", faders = "gain of each band", vpots = "chosen band",
+             buttons = "Select: effect   Mute: on/off   Rec: band   Bank: band" }
 local strip_count = 8
 local row_size = 56 -- characters on one row of the display
 
 local function unit_text(device)
-  local mode, is_flip = reaper.MCULive_GetMode(device)
-  local shown = modes[mode]
+  local mode, is_flip, eq_band = reaper.MCULive_GetMode(device)
+  local shown = eq_band ~= 0 and eq or modes[mode]
   local faders, vpots = shown.faders, shown.vpots
   if is_flip then faders, vpots = vpots, faders end
 
+  -- An EQ can have more bands than faders, such as 9 to 16.
+  local first = eq_band > 0 and (eq_band - 1) // strip_count * strip_count or 0
   local numbers, values = "", ""
   for strip = 1, strip_count do
     local _, value = reaper.MCULive_GetFaderText(device, strip - 1)
-    numbers = numbers .. string.format("  %-5d", strip)
+    local number = first + strip
+    numbers = numbers .. string.format(number == eq_band and " [%d]%s" or "  %d%s", number,
+                                       string.rep(" ", (number == eq_band and 4 or 5) - #tostring(number)))
     values = values .. string.format("%-7s", value)
   end
 
