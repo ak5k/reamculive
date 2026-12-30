@@ -3172,11 +3172,9 @@ TEST_F(MappingMode, InvalidArgumentsChangeNothing)
             api.setFxMapping(cases[i].identifier, cases[i].control, cases[i].number, cases[i].parameter)
         );
         EXPECT_EQ(saved, fakeReaper.savedState);
-        if (i < 6)
-        {
-            EXPECT_EQ(-1, api.getFxMapping(cases[i].identifier, cases[i].control, cases[i].number));
-        }
     }
+    for (int i = 0; i < 6; i++) // the last one has only a wrong parameter
+        EXPECT_EQ(-1, api.getFxMapping(cases[i].identifier, cases[i].control, cases[i].number)) << i;
 }
 
 TEST_F(MappingMode, MappedControlsHaveTheirParametersAndTheOthersTheDefault)
