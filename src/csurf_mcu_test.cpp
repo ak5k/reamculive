@@ -3351,6 +3351,32 @@ TEST_F(MappingMode, AParameterOnTwoControlsIsReleasedWhenBothAreLetGo)
     EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
 }
 
+TEST_F(MappingMode, AParameterOnTwoUnitsIsReleasedWhenBothAreLetGo)
+{
+    StartTwoUnits(20);
+    AddCompressors();
+    api.setOption(2, 0xff); // all units change their mode
+    Button(0, PLUGIN);
+    api.setFxMapping(COMPRESSOR, FADER, 8, 0);
+    Button(1, 0x01);
+    Button(0, 0x68, PRESS);
+    Button(1, 0x68, PRESS);
+    Fader(0, 0, FaderAt(0.3));
+    Fader(1, 0, FaderAt(0.4));
+    Button(0, 0x68, RELEASE);
+    EXPECT_TRUE(Parameter(0, 0, 0)->isHeld);
+    Button(1, 0x68, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+
+    Button(1, 0x1a); // the same parameter of another instance
+    Button(0, 0x68, PRESS);
+    Button(1, 0x68, PRESS);
+    Fader(1, 0, FaderAt(0.3));
+    Fader(0, 0, FaderAt(0.4));
+    Button(0, 0x68, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+}
+
 TEST_F(MappingMode, AParameterIsReleasedWhenItsFaderGetsAnotherOne)
 {
     StartMappingMode();

@@ -1053,18 +1053,29 @@ public:
         SetParameter(CONTROL_ENCODER, encoder, target, std::clamp(value + steps * PARAMETER_STEP, 0.0, 1.0));
     }
 
-    // REAPER keeps a parameter at the value it got, also against automation, until
-    // it hears that the edit has ended. A fader and a V-Pot can hold the same one.
-    void ReleaseParameter(ParameterMove* released, int effect)
+    bool IsHolding(MediaTrack* track, const GUID* guid, int parameter) const
     {
-        released->isHeld = false;
+        if (m_effect_track != track || memcmp(&m_effect_guid, guid, sizeof(GUID)))
+            return false;
         for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
             for (int strip = 0; strip < STRIP_COUNT; strip++)
             {
                 const ParameterMove* move = &m_parameter_moves[control][strip];
-                if (move->isHeld && move->parameter == released->parameter)
-                    return;
+                if (move->isHeld && move->parameter == parameter)
+                    return true;
             }
+        return false;
+    }
+
+    // REAPER keeps a parameter at the value it got, also against automation, until
+    // it hears that the edit has ended. Several faders and V-Pots can hold the same
+    // one, also on other units.
+    void ReleaseParameter(ParameterMove* released, int effect)
+    {
+        released->isHeld = false;
+        for (const CSurf_MCULive* mcu : g_mcu_list)
+            if (mcu->IsHolding(m_effect_track, &m_effect_guid, released->parameter))
+                return;
         if (effect >= 0 && released->parameter >= 0)
             TrackFX_EndParamEdit(m_effect_track, effect, released->parameter);
     }
