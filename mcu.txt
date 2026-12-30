@@ -91,7 +91,7 @@ PC=>MCU:
   90 73 vv : rude solo light (vv: 7f=on, 00=off, 01=blink)
   B0 3x vv : pan display, x=0..7, vv=1..17 (hex) or so
   B0 4x vv : right to left of LEDs. if 0x40 set in vv, dot below char is set (x=0..11)
-  D0 yx    : update VU meter, y=track, x=0..d=volume, e=clip on, f=clip off
+  D0 yx    : update VU meter, y=track, x=0..c=volume, e=clip on, f=clip off
   Ex vv vv : set volume fader, x=track index, 8=master 
   
 */

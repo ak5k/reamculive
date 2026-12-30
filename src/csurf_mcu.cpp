@@ -38,13 +38,14 @@
 #define DEFAULT_SIZE 9
 #define BUTTON_COUNT 256
 #define MIDI_DATA_COUNT 128 // MIDI data bytes are 0 to 127
-#define DISPLAY_SIZE 112    // two rows of 56 characters
+#define DISPLAY_ROW_SIZE 56
+#define DISPLAY_SIZE (2 * DISPLAY_ROW_SIZE)
 #define STRIP_TEXT_SIZE 7
 #define TEXT_SIZE 512
 
 #define FADER_MAX 16383.0
 #define VU_BOTTOM 70        // dB below full scale
-#define VU_MAX_LEVEL 13     // 14 turns the clip light on and 15 turns it off
+#define VU_MAX_LEVEL 12     // 14 turns the clip light on and 15 turns it off
 #define VU_FALL_SECONDS 1.4 // for VU_BOTTOM; they claim 1.8 s
 
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
@@ -335,11 +336,22 @@ public:
       return;
     pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
 
-    unsigned char data[2 + DISPLAY_SIZE] = {0x12, (unsigned char)pos};
-    int length = CopyDisplayText((char*)data + 2, text, pad);
-    while (length < pad)
-      data[2 + length++] = ' ';
-    SendSysex(data, 2 + length);
+    char padded[DISPLAY_SIZE];
+    memset(padded, ' ', sizeof(padded));
+    CopyDisplayText(padded, text, pad);
+
+    // One message per row, as a message holds up to 100 characters.
+    for (int sent = 0; sent < pad;)
+    {
+      int position = pos + sent;
+      int size =
+        std::min(pad - sent, DISPLAY_ROW_SIZE - position % DISPLAY_ROW_SIZE);
+      unsigned char data[2 + DISPLAY_ROW_SIZE] = {0x12,
+                                                  (unsigned char)position};
+      memcpy(data + 2, padded + sent, size);
+      SendSysex(data, 2 + size);
+      sent += size;
+    }
   }
 
   void MCUReset()
@@ -1575,7 +1587,7 @@ static const char* defstring_Map =
   "  b0 3x vv : pan display, x=0..7, vv=1..17 (hex) or so \n"
   "  b0 4x vv : right to left of leds. if 0x40 set in vv, dot below char is "
   "set (x=0..11) \n"
-  "  d0 yx    : update vu meter, y=track, x=0..d=volume, e=clip on, f=clip "
+  "  d0 yx    : update vu meter, y=track, x=0..c=volume, e=clip on, f=clip "
   "off \n"
   "  ex vv vv : set volume fader, x=track index, 8=master \n";
 
@@ -1786,7 +1798,7 @@ static const char* defstring_SetMeterValue =
   "int\0int,int,double,int\0"
   "device,meterIdx,val,type\0"
   "Set meter value 0 ... 1.0. Type 0 = linear, 1 = track "
-  "volume (with decay). Returns the meter level 0 ... 13.";
+  "volume (with decay). Returns the meter level 0 ... 12.";
 
 static int SetMeterValue(int device, int meterIdx, double val, int type)
 {

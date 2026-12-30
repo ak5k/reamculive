@@ -369,11 +369,28 @@ TEST_F(Surface, LinearFaderValuesCoverTheRange)
   EXPECT_EQ(16383, api.setFaderValue(0, 0, 1., 0));
 }
 
+TEST_F(Surface, DisplayMessagesKeepTheSizeLimit)
+{
+  StartOneUnit();
+  api.setDisplay(0, 50, std::string(62, 'x').c_str(), 62);
+  api.reset(0);
+  int textSize = 0;
+  for (const Bytes& message : TakeOutput(0))
+  {
+    if (message[0] != 0xf0 || message[5] != 0x12)
+      continue;
+    int size = (int)message.size() - 8;
+    EXPECT_LE(size, 100) << "Logic Control MIDI implementation, LCD message";
+    textSize += size;
+  }
+  EXPECT_EQ(62 + 112, textSize);
+}
+
 TEST_F(Surface, LinearMeterValuesStayBelowTheClipCodes)
 {
   StartOneUnit();
-  EXPECT_EQ(13, api.setMeterValue(0, 2, 1., 0));
-  EXPECT_EQ(0x2d, TakeOutput(0).back()[1]);
+  EXPECT_EQ(12, api.setMeterValue(0, 2, 1., 0));
+  EXPECT_EQ(0x2c, TakeOutput(0).back()[1]);
   EXPECT_EQ(0, api.setMeterValue(0, 2, 0., 0));
 }
 
@@ -381,12 +398,12 @@ TEST_F(Surface, VolumeMetersFallOverTime)
 {
   StartOneUnit();
   api.setDefault(0, false);
-  EXPECT_EQ(13, api.setMeterValue(0, 0, 1., 1));
-  fakeReaper.now += 0.7; // half of the fall time
+  EXPECT_EQ(12, api.setMeterValue(0, 0, 1., 1));
+  fakeReaper.now += 0.6; // of the 1.4 s that a full fall takes
   EXPECT_EQ(6, api.setMeterValue(0, 0, 0., 1));
   fakeReaper.now += 10.;
   EXPECT_EQ(0, api.setMeterValue(0, 0, 0., 1));
-  EXPECT_EQ(13, api.setMeterValue(0, 0, 1., 1));
+  EXPECT_EQ(12, api.setMeterValue(0, 0, 1., 1));
 }
 
 TEST_F(Surface, DisplayTextStaysOnTheDisplay)
