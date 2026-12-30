@@ -22,6 +22,7 @@ struct ScriptApi
     int (*getDisplay)(int, char*, int);
     int (*getEffectName)(int, char*, int);
     double (*getEncoderValue)(int, int, int);
+    int (*getFXMapping)(const char*, int, int);
     int (*getFaderText)(int, int, char*, int);
     double (*getFaderValue)(int, int, int);
     int (*getMidiMessage)(int, int, int*, int*, int*, int*, char*, int);
@@ -35,6 +36,7 @@ struct ScriptApi
     void (*setDefault)(int, bool);
     void (*setDisplay)(int, int, const char*, int);
     int (*setEncoderValue)(int, int, double, int);
+    bool (*setFXMapping)(const char*, int, int, int);
     int (*setFaderValue)(int, int, double, int);
     int (*setMeterValue)(int, int, double, int);
     void (*setOption)(int, int);
@@ -55,6 +57,7 @@ static ScriptApi ImportApi()
     Import(&api.getDisplay, "API_MCULive_GetDisplay");
     Import(&api.getEffectName, "API_MCULive_GetEffectName");
     Import(&api.getEncoderValue, "API_MCULive_GetEncoderValue");
+    Import(&api.getFXMapping, "API_MCULive_GetFXMapping");
     Import(&api.getFaderText, "API_MCULive_GetFaderText");
     Import(&api.getFaderValue, "API_MCULive_GetFaderValue");
     Import(&api.getMidiMessage, "API_MCULive_GetMIDIMessage");
@@ -68,6 +71,7 @@ static ScriptApi ImportApi()
     Import(&api.setDefault, "API_MCULive_SetDefault");
     Import(&api.setDisplay, "API_MCULive_SetDisplay");
     Import(&api.setEncoderValue, "API_MCULive_SetEncoderValue");
+    Import(&api.setFXMapping, "API_MCULive_SetFXMapping");
     Import(&api.setFaderValue, "API_MCULive_SetFaderValue");
     Import(&api.setMeterValue, "API_MCULive_SetMeterValue");
     Import(&api.setOption, "API_MCULive_SetOption");
@@ -3080,6 +3084,276 @@ TEST_F(PluginMode, ResetUnitsShowTheEffectAgain)
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x2b));
     EXPECT_EQ(6, LastValue(messages, 0xb0, 0x30));
     EXPECT_EQ(8192, LastFader(messages, 0));
+}
+
+// Parameters that a script puts on other V-Pots and faders in plug-in mode
+
+#define FADER         0
+#define ENCODER       1
+#define COMPRESSOR    "C:\\Program Files\\REAPER (x64)\\Plugins\\FX\\reacomp.dll<1919247213"
+#define JS_COMPRESSOR "sstillwell/1175"
+
+class MappingMode : public PluginMode
+{
+protected:
+    // Track 1 is selected and has two compressors with 20 parameters, and between them
+    // a JSFX with 9. Track 2 has a third compressor.
+    void AddCompressors()
+    {
+        Track(0)->isSelected = true;
+        Track(0)->effects = {MakeEffect(20), MakeEffect(9), MakeEffect(20)};
+        Track(1)->effects = {MakeEffect(20)};
+        Track(0)->effects[0].identifier = COMPRESSOR;
+        Track(0)->effects[1].identifier = JS_COMPRESSOR;
+        Track(0)->effects[2].identifier = COMPRESSOR;
+        Track(1)->effects[0].identifier = COMPRESSOR;
+    }
+
+    void StartMappingMode(const char* config = "0 9 0 0 0")
+    {
+        Start({config}, 20);
+        AddCompressors();
+        Button(0, PLUGIN);
+        Wait(1.);
+        TakeOutput(0);
+    }
+};
+
+TEST_F(MappingMode, ScriptsReadTheMappingsThatTheySet)
+{
+    ResetFakeReaper(0); // no unit is needed
+    api = ImportApi();
+    EXPECT_EQ(-1, api.getFXMapping(COMPRESSOR, FADER, 0));
+    EXPECT_TRUE(api.setFXMapping(COMPRESSOR, FADER, 0, 4));
+    EXPECT_TRUE(api.setFXMapping(COMPRESSOR, ENCODER, 63, 0));
+    EXPECT_TRUE(api.setFXMapping(JS_COMPRESSOR, FADER, 0, 5));
+    RestartFakeReaper();
+    EXPECT_EQ(4, api.getFXMapping(COMPRESSOR, FADER, 0));
+    EXPECT_EQ(-1, api.getFXMapping(COMPRESSOR, ENCODER, 0));
+    EXPECT_EQ(0, api.getFXMapping(COMPRESSOR, ENCODER, 63));
+    EXPECT_EQ(5, api.getFXMapping(JS_COMPRESSOR, FADER, 0));
+
+    EXPECT_TRUE(api.setFXMapping(COMPRESSOR, FADER, 0, -1));
+    EXPECT_TRUE(api.setFXMapping(COMPRESSOR, FADER, 1, -1)) << "it was not mapped";
+    EXPECT_EQ(-1, api.getFXMapping(COMPRESSOR, FADER, 0));
+    EXPECT_EQ(0, api.getFXMapping(COMPRESSOR, ENCODER, 63));
+    EXPECT_TRUE(api.setFXMapping(COMPRESSOR, ENCODER, 63, -1));
+    EXPECT_EQ(1u, fakeReaper.savedState.size()) << "only the other plug-in is left";
+}
+
+TEST_F(MappingMode, InvalidArgumentsChangeNothing)
+{
+    ResetFakeReaper(0);
+    api = ImportApi();
+    api.setFXMapping(COMPRESSOR, FADER, 0, 4);
+    const std::map<std::string, std::string> saved = fakeReaper.savedState;
+
+    const struct
+    {
+        const char* identifier;
+        int control;
+        int number;
+        int parameter;
+    } cases[] = {
+        {        "",  0,  0,  1},
+        {   nullptr,  0,  0,  1},
+        {COMPRESSOR, -1,  0,  1},
+        {COMPRESSOR,  2,  0,  1},
+        {COMPRESSOR,  0, -1,  1},
+        {COMPRESSOR,  0, 64,  1},
+        {COMPRESSOR,  0,  0, -2}
+    };
+
+    for (int i = 0; i < 7; i++)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_FALSE(
+            api.setFXMapping(cases[i].identifier, cases[i].control, cases[i].number, cases[i].parameter)
+        );
+        EXPECT_EQ(saved, fakeReaper.savedState);
+        if (i < 6)
+            EXPECT_EQ(-1, api.getFXMapping(cases[i].identifier, cases[i].control, cases[i].number));
+    }
+}
+
+TEST_F(MappingMode, MappedControlsHaveTheirParametersAndTheOthersTheDefault)
+{
+    StartOneUnit();
+    AddCompressors();
+    api.setFXMapping(COMPRESSOR, FADER, 0, 12);
+    api.setFXMapping(COMPRESSOR, ENCODER, 1, 13);
+    api.setFXMapping(COMPRESSOR, FADER, 8, 14); // the first strip of page 2
+    Button(0, PLUGIN);
+    Fader(0, 0, 0);
+    Encoder(0, 0, 1);
+    Fader(0, 1, FaderAt(0.25));
+    Encoder(0, 1, 2);
+    Wait(1.);
+    EXPECT_EQ(0., Value(0, 0, 12));
+    EXPECT_NEAR(0.505, Value(0, 0, 0), 1e-9) << "the default of the V-Pot";
+    EXPECT_NEAR(0.25, Value(0, 0, 1), 1e-4) << "the default of the fader";
+    EXPECT_NEAR(0.51, Value(0, 0, 13), 1e-9);
+    EXPECT_EQ("0.00", GetFaderText(0, 0));
+    EXPECT_EQ("P1     P14    P3     ", GetDisplay(0).substr(0, 21));
+    EXPECT_EQ("0.51   ", GetStripText(0, 1, 1));
+
+    Button(0, 0x01);
+    Fader(0, 0, 0);
+    Fader(0, 1, 0);
+    EXPECT_EQ(0., Value(0, 0, 14));
+    EXPECT_EQ(0.5, Value(0, 0, 8));
+    EXPECT_EQ(0., Value(0, 0, 9));
+}
+
+TEST_F(MappingMode, AChangeReachesTheShownEffect)
+{
+    StartMappingMode();
+    Parameter(0, 0, 12)->value = 1.;
+    Parameter(0, 0, 13)->value = 0.;
+    api.setFXMapping(COMPRESSOR, FADER, 0, 12);
+    api.setFXMapping(COMPRESSOR, ENCODER, 0, 13);
+    Wait(0.3);
+    Wait(0.41); // the motor waits as for other changes in REAPER
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ("P14    ", LastText(messages, 0));
+    EXPECT_EQ("0.00   ", LastText(messages, 56));
+    EXPECT_EQ(1, LastValue(messages, 0xb0, 0x30));
+    EXPECT_EQ(16383, LastFader(messages, 0));
+    EXPECT_EQ(1, CountAllFaderMoves(messages)) << "only the mapped one";
+
+    api.setFXMapping(COMPRESSOR, FADER, 0, -1);
+    api.setFXMapping(COMPRESSOR, ENCODER, 0, -1);
+    Wait(0.3);
+    Wait(0.41);
+    messages = TakeOutput(0);
+    EXPECT_EQ("P1     ", LastText(messages, 0));
+    EXPECT_EQ("0.50   ", LastText(messages, 56));
+    EXPECT_EQ(6, LastValue(messages, 0xb0, 0x30));
+    EXPECT_EQ(8192, LastFader(messages, 0)) << "the default is back";
+}
+
+TEST_F(MappingMode, AMappingIsForEveryInstanceOfOnePlugin)
+{
+    StartMappingMode();
+    api.setFXMapping(COMPRESSOR, ENCODER, 0, 12);
+    api.setFXMapping(JS_COMPRESSOR, ENCODER, 0, 6);
+    Button(0, 0x1a); // the second compressor
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.51, Value(0, 2, 12), 1e-9);
+    Button(0, 0x19);
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.51, Value(0, 1, 6), 1e-9);
+    EXPECT_EQ(0.5, Value(0, 1, 0));
+    Button(0, 0x31); // the next track
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.51, Value(1, 0, 12), 1e-9);
+    EXPECT_EQ(0.5, Value(0, 0, 12)) << "the first compressor";
+
+    Track(2)->effects = {MakeEffect(20)}; // another plug-in, without mappings
+    Track(2)->effects[0].identifier = "utility/volume";
+    Button(0, 0x31);
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.51, Value(2, 0, 0), 1e-9);
+}
+
+TEST_F(MappingMode, AChangeReachesEveryUnit)
+{
+    Start({"0 9 0 0 0", "8 9 1 1 0"}, 20);
+    AddCompressors();
+    api.setOption(2, 0xff); // all units change their mode
+    Button(0, PLUGIN);
+    Button(1, 0x1a); // each one shows another instance
+    api.setFXMapping(COMPRESSOR, ENCODER, 0, 12);
+    Encoder(0, 0, 1);
+    Encoder(1, 0, 2);
+    EXPECT_NEAR(0.505, Value(0, 0, 12), 1e-9);
+    EXPECT_NEAR(0.51, Value(0, 2, 12), 1e-9);
+}
+
+TEST_F(MappingMode, MappingsAreThereWhenTheSurfaceIsCreatedAgain)
+{
+    StartMappingMode();
+    api.setFXMapping(COMPRESSOR, ENCODER, 0, 12);
+    TearDown();
+    RestartFakeReaper();
+    units.push_back(ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", nullptr));
+    Button(0, PLUGIN);
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.51, Value(0, 0, 12), 1e-9);
+
+    api.setDefault(0, false); // a script takes over for a while
+    Run();
+    api.setDefault(0, true);
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.52, Value(0, 0, 12), 1e-9);
+}
+
+TEST_F(MappingMode, AnEffectThatComesBackOnlineHasItsMapping)
+{
+    StartOneUnit();
+    AddCompressors();
+    FakeEffect* effect = &Track(0)->effects[0];
+    effect->isOffline = true;
+    api.setFXMapping(COMPRESSOR, FADER, 0, 11);
+    Button(0, PLUGIN);
+    api.setFXMapping(COMPRESSOR, ENCODER, 0, 12);
+    Wait(1.);
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+    effect->isOffline = false;
+    Wait(1.);
+    EXPECT_EQ("P13    ", GetStripText(0, 0, 0));
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(0, 0, 11));
+
+    effect->isOffline = true;
+    Wait(1.);
+    effect->isOffline = false;
+    Encoder(0, 0, 2);
+    EXPECT_NEAR(0.51, Value(0, 0, 12), 1e-9);
+}
+
+TEST_F(MappingMode, WithoutMotorsAMappedFaderHasToReachTheParameter)
+{
+    StartMappingMode(NO_MOTORS);
+    Fader(0, 0, FaderAt(0.4));
+    Fader(0, 0, FaderAt(0.6)); // is at the default parameter now
+    EXPECT_NEAR(0.6, Value(0, 0, 0), 1e-4);
+    Parameter(0, 0, 12)->value = 0.8;
+    api.setFXMapping(COMPRESSOR, FADER, 0, 12);
+    EXPECT_EQ("0.80 ^", GetFaderText(0, 0));
+    Fader(0, 0, FaderAt(0.7));
+    EXPECT_EQ(0.8, Value(0, 0, 12));
+    Fader(0, 0, FaderAt(0.9));
+    EXPECT_NEAR(0.9, Value(0, 0, 12), 1e-4);
+    EXPECT_NEAR(0.6, Value(0, 0, 0), 1e-4);
+}
+
+TEST_F(MappingMode, AParameterOnTwoControlsIsReleasedWhenBothAreLetGo)
+{
+    StartMappingMode();
+    api.setFXMapping(COMPRESSOR, FADER, 4, 0); // is on fader 1 too
+    Button(0, 0x68, PRESS);
+    Button(0, 0x6c, PRESS);
+    Fader(0, 0, FaderAt(0.3));
+    Fader(0, 4, FaderAt(0.4));
+    Button(0, 0x6c, RELEASE);
+    EXPECT_TRUE(Parameter(0, 0, 0)->isHeld);
+    Button(0, 0x68, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+}
+
+TEST_F(MappingMode, AParameterIsReleasedWhenItsFaderGetsAnotherOne)
+{
+    StartMappingMode();
+    Button(0, 0x68, PRESS);
+    Fader(0, 0, FaderAt(0.3));
+    api.setFXMapping(COMPRESSOR, FADER, 0, 12);
+    Fader(0, 0, FaderAt(0.4));
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+    EXPECT_TRUE(Parameter(0, 0, 12)->isHeld);
+    api.setFXMapping(COMPRESSOR, FADER, 0, -1);
+    Button(0, 0x68, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 12)->isHeld);
 }
 
 // EQs in plug-in mode

@@ -630,6 +630,7 @@ public:
     HWND m_effect_window = nullptr;                       // null when it was not opened here
     int m_parameter_page = 0;                             // or the chosen band of an EQ
     Equalizer m_equalizer = {};                           // when the effect is one
+    ParameterMapping m_mapping = {};                      // of the effect, for the pages without an EQ
     bool m_is_following_eq = false;                       // a new track starts with its first EQ, whatever is open
     MediaTrack* m_eq_missing_track = nullptr;             // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
@@ -744,7 +745,9 @@ public:
         target.effect = effect;
         if (!IsEqShown())
         {
-            target.parameter = m_parameter_page * STRIP_COUNT + strip;
+            int number = m_parameter_page * STRIP_COUNT + strip;
+            int mapped = GetMappedParameter(&m_mapping, control, number);
+            target.parameter = mapped < 0 ? number : mapped;
             if (target.parameter < count)
                 target.type = TARGET_PARAMETER;
             return target;
@@ -1127,7 +1130,7 @@ public:
         // After adding or removing a band, or when the effect goes offline or online
         int effect = GetEffectIndex();
         if (effect >= 0 && GetParameterCount(m_effect_track, effect) != m_equalizer.parameterCount)
-            ReadEqualizer(effect);
+            ReadEffect(effect);
 
         if (m_eq_missing_track && (m_eq_missing_track != m_track || m_effect_track))
         {
@@ -1215,9 +1218,21 @@ public:
         TrackFX_SetNamedConfigParm(track, index, "chain_sel", text);
     }
 
-    // Finds out whether the shown effect is an EQ, and what bands it has.
-    void ReadEqualizer(int effect)
+    // Loads what the user has mapped for the shown effect. While it is offline,
+    // REAPER doesn't tell what plug-in it is.
+    void ReadMapping(int effect)
     {
+        char identifier[IDENTIFIER_SIZE] = "";
+        if (effect >= 0)
+            TrackFX_GetNamedConfigParm(m_effect_track, effect, "fx_ident", identifier, sizeof(identifier));
+        LoadMapping(&m_mapping, identifier);
+    }
+
+    // Finds out whether the shown effect is an EQ, what bands it has, and what is
+    // mapped for it.
+    void ReadEffect(int effect)
+    {
+        ReadMapping(effect);
         bool wasEq = IsEqShown();
         m_equalizer = {};
         if (effect >= 0)
@@ -1246,7 +1261,7 @@ public:
         m_effect_project = EnumProjects(-1, nullptr, 0);
         m_effect_guid = guid ? *guid : GUID();
         m_parameter_page = 0;
-        ReadEqualizer(guid ? index : -1);
+        ReadEffect(guid ? index : -1);
 
         if (guid && (m_cfg_flags & CONFIG_FLAG_EFFECT_WINDOW) && !TrackFX_GetOpen(track, index))
         {
@@ -2887,6 +2902,21 @@ static int GetEffectName(int device, char* textOut, int textOut_sz)
     return (int)strlen(text);
 }
 
+static const char* defstring_GetFXMapping =
+    "int\0const char*,int,int\0"
+    "fxIdent,control,number\0"
+    "Gets the parameter that MCULive_SetFXMapping has put on a fader or V-Pot, or -1 "
+    "when nothing is mapped or an argument is invalid.";
+
+static int GetFXMapping(const char* fxIdent, int control, int number)
+{
+    if (!fxIdent || !fxIdent[0])
+        return -1;
+    ParameterMapping mapping = {};
+    LoadMapping(&mapping, fxIdent);
+    return GetMappedParameter(&mapping, control, number);
+}
+
 static const char* defstring_GetFaderText =
     "int\0int,int,char*,int\0"
     "device,faderIdx,textOut,textOut_sz\0"
@@ -2950,6 +2980,31 @@ static double GetEncoderValue(int device, int encIdx, int param)
     if (param == 1)
         return mcu->m_pan_lasttouch[encIdx];
     return -1;
+}
+
+static const char* defstring_SetFXMapping =
+    "bool\0const char*,int,int,int\0"
+    "fxIdent,control,number,parameter\0"
+    "Puts a parameter of a plug-in on a fader (control 0) or V-Pot (control 1) in mode "
+    "4 of MCULive_GetMode. This is for every instance of the plug-in, in all projects "
+    "and on all devices, and REAPER keeps it. fxIdent is the whole fx_ident from "
+    "TrackFX_GetNamedConfigParm. The number is 0 to 63 and goes on over the pages of "
+    "eight, so 8 is the first strip of page 2. The parameter is REAPER's number, or -1 "
+    "to clear the mapping. A control without a mapping has the parameter with its own "
+    "number. Returns false when an argument is invalid.";
+
+static bool SetFXMapping(const char* fxIdent, int control, int number, int parameter)
+{
+    if (!fxIdent || !fxIdent[0] || !IsInRange(control, CONTROL_COUNT) || !IsInRange(number, MAPPING_NUMBER_COUNT)
+        || parameter < -1)
+        return false;
+    ParameterMapping mapping = {};
+    LoadMapping(&mapping, fxIdent);
+    mapping.parameters[control][number] = parameter;
+    SaveMapping(&mapping, fxIdent);
+    for (CSurf_MCULive* mcu : g_mcu_list)
+        mcu->ReadMapping(mcu->GetEffectIndex());
+    return true;
 }
 
 static const char* defstring_SetFaderValue =
@@ -3235,6 +3290,7 @@ void RegisterAPI()
         API_FUNCTION(GetDisplay),
         API_FUNCTION(GetEffectName),
         API_FUNCTION(GetEncoderValue),
+        API_FUNCTION(GetFXMapping),
         API_FUNCTION(GetFaderText),
         API_FUNCTION(GetFaderValue),
         API_FUNCTION(GetMIDIMessage),
@@ -3248,6 +3304,7 @@ void RegisterAPI()
         API_FUNCTION(SetDefault),
         API_FUNCTION(SetDisplay),
         API_FUNCTION(SetEncoderValue),
+        API_FUNCTION(SetFXMapping),
         API_FUNCTION(SetFaderValue),
         API_FUNCTION(SetMeterValue),
         API_FUNCTION(SetOption),
