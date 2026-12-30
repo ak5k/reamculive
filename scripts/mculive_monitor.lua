@@ -1,0 +1,80 @@
+-- Shows what each MCU Live device controls, for units without a display. It
+-- never changes anything. Close the window, or run the script again, to stop it.
+-- It is a toggle action, so it can be on a toolbar.
+
+-- What the controls do in each mode of MCULive_GetMode. Flip swaps the faders
+-- and the V-Pots.
+local modes = {
+  [0] = { name = "SCRIPT", faders = "script", vpots = "script", buttons = "A script controls this unit" },
+  [1] = { name = "TRACK", faders = "volume", vpots = "pan",
+          buttons = "Select: track   Mute: track   Rec: page   Bank: page" },
+  [2] = { name = "SENDS", faders = "send volume", vpots = "send pan",
+          buttons = "Select: send target   Mute: send on/off   Rec: page   Bank: page" },
+}
+local strip_count = 8
+local row_size = 56 -- characters on one row of the display
+
+local function unit_text(device)
+  local mode, is_flip = reaper.MCULive_GetMode(device)
+  local shown = modes[mode]
+  local faders, vpots = shown.faders, shown.vpots
+  if is_flip then faders, vpots = vpots, faders end
+
+  local numbers, values = "", ""
+  for strip = 1, strip_count do
+    local _, value = reaper.MCULive_GetFaderText(device, strip - 1)
+    numbers = numbers .. string.format("  %-5d", strip)
+    values = values .. string.format("%-7s", value)
+  end
+
+  local _, display = reaper.MCULive_GetDisplay(device)
+  return table.concat({
+    string.format("Unit %d   %s%s   Faders: %s   V-Pots: %s", device + 1, shown.name,
+                  is_flip and ", FLIP" or "", faders, vpots),
+    numbers,
+    display:sub(1, row_size),
+    display:sub(row_size + 1) .. " V-Pots",
+    values .. " faders",
+    shown.buttons,
+  }, "\n")
+end
+
+local function monitor_text()
+  if not reaper.APIExists("MCULive_GetDisplay") then
+    return "The ReaMCULive extension is missing, or older than this script.\n" ..
+           "Install the latest version and restart REAPER."
+  end
+  local units = {}
+  for device = 0, reaper.MCULive_GetDevice(-1, 0) - 1 do
+    units[#units + 1] = unit_text(device)
+  end
+  if #units == 0 then
+    return "There is no MCU Live device.\nAdd one in Preferences > Control/OSC/web."
+  end
+  return table.concat(units, "\n\n")
+end
+
+local _, _, section, command = reaper.get_action_context()
+
+local function set_toggle_state(state)
+  reaper.SetToggleCommandState(section, command, state)
+  reaper.RefreshToolbar2(section, command)
+end
+
+local function run()
+  if gfx.getchar() < 0 then return end -- the window was closed
+  gfx.x, gfx.y = 8, 8
+  gfx.drawstr(monitor_text())
+  gfx.update()
+  reaper.defer(run)
+end
+
+-- REAPER 7: run the script again to stop it, without a question
+if reaper.set_action_options then reaper.set_action_options(1) end
+
+local _, line_breaks = monitor_text():gsub("\n", "")
+gfx.init("MCU Live Monitor", 560, (line_breaks + 1) * 16 + 16)
+gfx.setfont(1, "Courier New", 16)
+set_toggle_state(1)
+reaper.atexit(function() set_toggle_state(0) end)
+run()

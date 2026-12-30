@@ -51,7 +51,7 @@ To assign an action to a button with a function, such as Play, a script can pass
 
 ### Display
 
-The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB.
+The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB. Units without a display can use the [monitor window](#monitor-window).
 
 ### Motor delay
 
@@ -61,12 +61,19 @@ Motorized faders don't follow every change in REAPER, such as during automation,
 
 In MC mode, push the small encoders on the right for Track and Send, and turn the lowest two for Bank and Channel. Flip is below the master fader. The buttons in each channel are, from the top, Solo, Mute, Select and page.
 
-## Example scripts
+## Scripts
 
 | Script | Function |
 | --- | --- |
 | [example.lua](scripts/example.lua) | Shows what a device sends |
 | [fx_midi_keyboard.lua](scripts/fx_midi_keyboard.lua) | Knobs and pads of a MIDI keyboard control effects |
+| [mculive_monitor.lua](scripts/mculive_monitor.lua) | Shows what each unit controls, in a small window |
+
+### Monitor window
+
+`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Run it again or close the window to stop it.
+
+### Effects from a MIDI keyboard
 
 To control effects from a MIDI keyboard:
 

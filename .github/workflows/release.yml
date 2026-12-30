@@ -252,5 +252,6 @@ jobs:
             release-artifacts/**/*.dylib
             scripts/example.lua
             scripts/fx_midi_keyboard.lua
+            scripts/mculive_monitor.lua
           fail_on_unmatched_files: true
           overwrite_files: true

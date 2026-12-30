@@ -62,7 +62,7 @@ Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-conten
 - Flip also works in Sends mode on a single unit: send levels on the V-Pots and send pans on the faders. It stays on when the mode changes.
 - This is a breaking change: actions assigned to these buttons stop working.
 
-## Step 2: monitor window
+## Step 2: monitor window (done)
 
 `scripts/mculive_monitor.lua` opens a small window with what each unit controls, for units without a display. It uses only REAPER's own `gfx` functions, like `ReaBlink_Monitor.lua`, so it needs no other extension. It comes before Plug-in mode, which is hard to use or test on a BCF2000 without it.
 
@@ -76,9 +76,10 @@ Select: effect   Mute: on/off   Rec: page   Bank: page
 ```
 
 - The window only shows and never changes anything, and it is a toggle action, so it can be on a toolbar.
-- Scripts can't read the state today, so add three functions to the API:
+- The second row of the display shows the values on the V-Pots, also in Track and Sends mode. A value is sent only when it has changed, and at most five times a second.
+- Three functions of the API give the state to scripts:
   - `MCULive_GetDisplay(device)` returns the 112 characters of the display. The extension keeps them also when the unit has no display or no MIDI output. Text from `MCULive_SetDisplay` is included.
-  - `MCULive_GetMode(device)` returns the mode, and whether flip is on.
+  - `MCULive_GetMode(device)` returns the mode, and whether flip is on. The mode is 0 while a script has turned the default functions off.
   - `MCULive_GetFaderText(device, fader)` returns the value of a fader as text, since faders and V-Pots can control different things.
 - The last line lists the buttons that change with the mode.
 - The script has the text for faders, V-Pots and buttons in each mode. Everything else comes from the extension.
