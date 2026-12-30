@@ -58,7 +58,7 @@ The unit controls one effect. It starts with the first one on the selected track
 
 | Control | Function in plug-in mode |
 | --- | --- |
-| Faders and V-Pots 1 to 8 | The same eight parameters, unless a script has [mapped](#mapping-parameters) others; V-Pots move them in small steps |
+| Faders and V-Pots 1 to 8 | The same eight parameters, unless you have [mapped](#mapping-parameters) others; V-Pots move them in small steps |
 | Master fader | Master volume |
 | Select, or push a V-Pot | Choose one of the first eight effects; the light shows the current one |
 | Mute | Turn the effect on or off; the light shows that it is off |
@@ -89,9 +89,9 @@ Turn off "Follow focused effect" in the settings of the control surface to stop 
 
 #### Mapping parameters
 
-Without setup, V-Pot and fader N control parameter N, in the plug-in's own order. A script can put any parameter on another V-Pot or fader. A mapping is for every instance of the plug-in, in all projects and on all units, and REAPER keeps it after a restart.
+Without setup, V-Pot and fader N control parameter N, in the plug-in's own order. Use the [mapping window](#mapping-window) to put any parameter on another V-Pot or fader. A mapping is for every instance of the plug-in, in all projects and on all units, and REAPER keeps it after a restart.
 
-This puts the ratio of ReaComp on fader 1 of page 1 and on V-Pot 1 of page 2:
+A script of your own can do the same. This puts the ratio of ReaComp on fader 1 of page 1 and on V-Pot 1 of page 2:
 
 ```lua
 local _, ident = reaper.TrackFX_GetNamedConfigParm(track, fx, "fx_ident")
@@ -105,7 +105,7 @@ reaper.MCULive_SetFXMapping(ident, 1, 8, 1) -- V-Pot number 8: parameter 1
 * `control` is 0 for a fader and 1 for a V-Pot. `number` is 0 to 63 and goes on over the pages of eight, so 8 is the first strip of page 2.
 * `parameter` is REAPER's parameter number, which counts from 0. -1 clears the mapping and brings the default back.
 * A control without a mapping keeps its default parameter, so a parameter can be on more than one control.
-* Rec arm, Bank, Marker and Nudge go up to the page of the highest mapped number, also when the plug-in has fewer parameters. Controls there without a mapping are blank. When a script clears the mapping that the shown page was there for, the unit goes to the last page that is left.
+* Rec arm, Bank, Marker and Nudge go up to the page of the highest mapped number, also when the plug-in has fewer parameters. Controls there without a mapping are blank. When you clear the mapping that the shown page was there for, the unit goes to the last page that is left.
 * When the plug-in doesn't have a mapped parameter, such as after an update, its V-Pot is blank and its fader does nothing. The mapping is kept.
 * The [EQs](#eqs) keep their own layout and can't be mapped.
 * When the fader and the V-Pot of a strip have different parameters, the display and the monitor show only the V-Pot's name.
@@ -166,11 +166,23 @@ In MC mode, push the small encoders on the right for Track, Send and Plug-in, an
 | --- | --- |
 | [example.lua](scripts/example.lua) | Shows what a device sends |
 | [fx_midi_keyboard.lua](scripts/fx_midi_keyboard.lua) | Knobs and pads of a MIDI keyboard control effects |
+| [mculive_fx_mapping.lua](scripts/mculive_fx_mapping.lua) | Puts parameters of the focused effect on V-Pots and faders, in a small window |
 | [mculive_monitor.lua](scripts/mculive_monitor.lua) | Shows what each unit controls, in a small window |
 
 ### Monitor window
 
 `mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. In plug-in mode it shows the track and the effect, such as `Kick: ReaComp`. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Close the window to stop it; in REAPER 7 you can also run it again.
+
+### Mapping window
+
+`mculive_fx_mapping.lua` lists all parameters of the effect that you click in REAPER, with their V-Pot and fader numbers in [plug-in mode](#mapping-parameters). It needs REAPER 7 or later, and works without a connected unit. Load, run and stop it as the monitor.
+
+* Click a number in the V-Pot or Fader column and choose another one. The parameter moves there, and replaces the one that was mapped there. Clear brings the default back.
+* Numbers count from 1 and go on over the pages, so 9 is the first strip of page 2.
+* A bright number is a mapping, and a dim one in brackets is the default. A dash means that another parameter has taken the default number.
+* The effect can be on a track or an item, an input effect, or in a container. The mapping is for the plug-in, and units use it at once.
+* Clear all removes every mapping of the shown plug-in, also of parameters that it no longer has. You can't undo it.
+* Scroll with the mouse wheel.
 
 ### Effects from a MIDI keyboard
 

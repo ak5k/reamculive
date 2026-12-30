@@ -234,9 +234,9 @@ Seen in REAPER 7.86, and why it is built this way:
 - Undo keeps the pointers of the tracks and the IDs of the effects, so the unit stays on its effect.
 - REAPER can open the FX chain window when the selected track changes. It opens a moment after the unit has chosen its effect. When the arrange view has the focus, the window can then show another effect than the unit until one of them is chosen. When the window has the focus, the unit follows it, which also ends EQ.
 
-## Step 7: parameter mappings
+## Step 7: parameter mappings (done)
 
-The useful parameters of a plug-in are often far apart or on late pages. A user can put any parameter on a chosen V-Pot number and a chosen fader number, once per plug-in. Built so far: the API and its use in Plug-in mode.
+The useful parameters of a plug-in are often far apart or on late pages. A user can put any parameter on a chosen V-Pot number and a chosen fader number, once per plug-in, with the script `mculive_fx_mapping.lua` or with the API that it uses.
 
 - `MCULive_SetFXMapping` maps a parameter or clears a mapping, and `MCULive_GetFXMapping` reads it. They take the `fx_ident` instead of a track and an effect, so that they also work for item effects.
 - A mapping is for all instances of the plug-in, in all projects and on all units. The formats of a plug-in, such as VST2 and VST3, have separate ones, as `fx_ident` is the path of its file.
@@ -249,6 +249,13 @@ The useful parameters of a plug-in are often far apart or on late pages. A user 
 - Each unit keeps the mapping of the shown effect loaded, so that the regular update of a surface neither allocates nor reads the saved text. It is loaded when another effect is shown, when the effect gets another number of parameters or comes back online, and when a script changes a mapping.
 - After a change by a script, the motors wait as for other changes in REAPER.
 
+The script lists the parameters of the focused effect, on a track or an item, also an input effect or one in a container:
+
+- Clicking a V-Pot or fader number opens a menu with the numbers of pages 1 to 8 and the parameters that are mapped there. The choice moves the parameter: it leaves its other numbers of that control, and replaces the parameter that was there.
+- The choice is for the plug-in that the menu was opened for, also when another effect gets the focus before the menu closes.
+- The menu marks a number whose parameter the plug-in doesn't have. As the list has no row for it, only Clear all or another choice for the number removes it.
+- It needs REAPER 7, as it finds the effect with `GetTouchedOrFocusedFX`, and only the `gfx` functions of REAPER.
+
 Seen in REAPER 7.86, and why it is built this way:
 
 - `SetExtState` writes to `reaper-extstate.ini` at once. A key such as `C:\Program Files\Common Files\VST3\x.vst3<123` and a value with all 128 mappings, here 1259 characters, are the same after a restart. So are 400 such entries, keys of 4000 characters and values of 60000.
@@ -256,7 +263,9 @@ Seen in REAPER 7.86, and why it is built this way:
 - Keys that differ only in the case of A to Z are the same. This only matters on Linux, for files whose names differ only by that.
 - `GetExtState` returns an empty text for an entry that was deleted or never set.
 - For a parameter that the effect doesn't have, the value is -1 and the name and text are empty. Setting it changes nothing and returns false.
-- `fx_ident` is `C:\Program Files\REAPER (x64)\Plugins\FX\reacomp.dll<1919247213` for ReaComp and `utility/volume` for a JSFX, and empty while the effect is offline.
+- `fx_ident` is `C:\Program Files\REAPER (x64)\Plugins\FX\reacomp.dll<1919247213` for ReaComp and `utility/volume` for a JSFX, and empty while the effect is offline or when the plug-in is not installed.
+- `GetTouchedOrFocusedFX(1)` still gives the effect after a click in the window of a script. For an item effect, it gives the number of the item on its track.
+- Deferred scripts wait while a menu of `gfx.showmenu` is open. In its items, `|` starts the next item and `&` underlines a letter, while `>`, `<`, `#` and `!` count only at the start.
 
 ## Tests
 
