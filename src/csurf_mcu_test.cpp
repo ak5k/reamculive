@@ -3172,7 +3172,9 @@ TEST_F(MappingMode, InvalidArgumentsChangeNothing)
         );
         EXPECT_EQ(saved, fakeReaper.savedState);
         if (i < 6)
+        {
             EXPECT_EQ(-1, api.getFxMapping(cases[i].identifier, cases[i].control, cases[i].number));
+        }
     }
 }
 
