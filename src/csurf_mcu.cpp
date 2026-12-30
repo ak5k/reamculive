@@ -3015,8 +3015,12 @@ static const char* defstring_SetFXMapping =
 
 static bool SetFXMapping(const char* fxIdent, int control, int number, int parameter)
 {
-    if (!fxIdent || !fxIdent[0] || !IsInRange(control, CONTROL_COUNT) || !IsInRange(number, MAPPING_NUMBER_COUNT)
-        || parameter < -1 || IsEqIdentifier(fxIdent))
+    if (!fxIdent
+        || !fxIdent[0]
+        || !IsInRange(control, CONTROL_COUNT)
+        || !IsInRange(number, MAPPING_NUMBER_COUNT)
+        || parameter < -1
+        || IsEqIdentifier(fxIdent))
         return false;
     ParameterMapping mapping = {};
     LoadMapping(&mapping, fxIdent);

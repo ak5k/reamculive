@@ -115,8 +115,28 @@ TEST_F(ParameterMappingTest, MalformedEntriesAreIgnored)
     ASSERT_EQ(1u, fakeReaper.state.size());
     std::string* text = &fakeReaper.state.begin()->second;
     const char* malformed[] = {
-        "f", "f1", "f1:", "f1:x", "f1:5x", "f1 :5", "f:5", "x1:5", "F1:5", "1:5", "f64:5", "f-1:5", "f1:-5", "f+1:5",
-        "f1:+5", "f1:99999999999999999999", "f4294967297:5", "f1:4294967296", "f1::5", ":", "ff1:5", "\xc3\xa4"
+        "f",
+        "f1",
+        "f1:",
+        "f1:x",
+        "f1:5x",
+        "f1 :5",
+        "f:5",
+        "x1:5",
+        "F1:5",
+        "1:5",
+        "f64:5",
+        "f-1:5",
+        "f1:-5",
+        "f+1:5",
+        "f1:+5",
+        "f1:99999999999999999999",
+        "f4294967297:5",
+        "f1:4294967296",
+        "f1::5",
+        ":",
+        "ff1:5",
+        "\xc3\xa4"
     };
     for (const char* entry : malformed)
     {

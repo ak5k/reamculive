@@ -3168,9 +3168,7 @@ TEST_F(MappingMode, InvalidArgumentsChangeNothing)
     for (int i = 0; i < 7; i++)
     {
         SCOPED_TRACE(i);
-        EXPECT_FALSE(
-            api.setFxMapping(cases[i].identifier, cases[i].control, cases[i].number, cases[i].parameter)
-        );
+        EXPECT_FALSE(api.setFxMapping(cases[i].identifier, cases[i].control, cases[i].number, cases[i].parameter));
         EXPECT_EQ(saved, fakeReaper.savedState);
     }
     for (int i = 0; i < 6; i++) // the last one has only a wrong parameter
@@ -3334,6 +3332,7 @@ TEST_F(MappingMode, ButtonsReachThePageOfTheHighestMappedNumber)
 TEST_F(MappingMode, TheLastPageIsOfTheHighestMappingOrParameter)
 {
     StartMappingMode();
+
     const struct
     {
         int control;
@@ -3346,6 +3345,7 @@ TEST_F(MappingMode, TheLastPageIsOfTheHighestMappingOrParameter)
         {ENCODER, 32, 4},
         {ENCODER, 63, 7}
     };
+
     for (int i = 0; i < 5; i++)
     {
         SCOPED_TRACE(i);
@@ -3356,8 +3356,12 @@ TEST_F(MappingMode, TheLastPageIsOfTheHighestMappingOrParameter)
             Button(0, 0x2f);
         std::vector<Bytes> messages = TakeOutput(0);
         for (int page = 1; page < 8; page++)
-            EXPECT_EQ(page == cases[i].lastPage ? PRESS : page < cases[i].lastPage ? 0 : -1, LastValue(messages, 0x90, page))
-                << page;
+            EXPECT_EQ(
+                page == cases[i].lastPage  ? PRESS
+                : page < cases[i].lastPage ? 0
+                                           : -1,
+                LastValue(messages, 0x90, page)
+            ) << page;
     }
 
     Button(0, 0x18 + 1); // no other plug-in gets more pages
