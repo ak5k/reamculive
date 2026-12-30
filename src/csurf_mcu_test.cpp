@@ -1988,7 +1988,7 @@ TEST_F(Surface, DevicesAreNumberedByOffset)
 #define PLUGIN 0x2b
 
 // Fader position of a normalized value
-static int At(double value)
+static int FaderAt(double value)
 {
     return (int)(value * 16383. + 0.5);
 }
@@ -2055,8 +2055,8 @@ TEST_F(PluginMode, FadersAndEncodersControlTheParametersOfTheFirstEffect)
         SCOPED_TRACE(button);
         Button(0, button);
         EXPECT_EQ(4, GetMode(0));
-        Fader(0, 0, At(0.25));
-        Fader(0, 7, At(1.));
+        Fader(0, 0, FaderAt(0.25));
+        Fader(0, 7, FaderAt(1.));
         Encoder(0, 1, 1);
         Encoder(0, 6, -2);
         EXPECT_NEAR(0.25, Value(0, 0, 0), 1e-4);
@@ -2267,9 +2267,9 @@ TEST_F(PluginMode, ButtonsOnTheUnitMoveTheMotorsAtOnce)
     Parameter(0, 1, 0)->value = 1.;
     Button(0, PLUGIN);
     Run();
-    EXPECT_EQ(At(0.25), LastFader(TakeOutput(0), 0));
+    EXPECT_EQ(FaderAt(0.25), LastFader(TakeOutput(0), 0));
     Button(0, 0x01);
-    EXPECT_EQ(At(0.75), LastFader(TakeOutput(0), 0));
+    EXPECT_EQ(FaderAt(0.75), LastFader(TakeOutput(0), 0));
     Button(0, 0x19);
     EXPECT_EQ(16383, LastFader(TakeOutput(0), 0));
     Button(0, PLUGIN);
@@ -2303,6 +2303,8 @@ TEST_F(PluginMode, EncodersMoveSteppedParametersByOneStep)
     *Parameter(0, 0, 1) = MakeStepped("Used", 0., 1., 0.5, 1.);
     *Parameter(0, 0, 2) = MakeStepped("Shape", 0., 1., 0.5, 1. / 9.);
     *Parameter(0, 0, 3) = MakeStepped("Volume", -60., 12., 0., 0.1); // finer than a small step
+    *Parameter(0, 0, 4) = MakeStepped("On", 0., 1., 0.5, 0.); // a switch without a step
+    Parameter(0, 0, 4)->isToggle = true;
     Encoder(0, 0, 1);
     EXPECT_NEAR(0.5, Parameter(0, 0, 0)->value, 1e-9);
     Encoder(0, 0, -3);
@@ -2317,6 +2319,8 @@ TEST_F(PluginMode, EncodersMoveSteppedParametersByOneStep)
     EXPECT_NEAR(2. / 9., Parameter(0, 0, 2)->value, 1e-9);
     Encoder(0, 3, 1);
     EXPECT_NEAR(0.12, Parameter(0, 0, 3)->value, 1e-9);
+    Encoder(0, 4, 1);
+    EXPECT_EQ(1., Parameter(0, 0, 4)->value);
 }
 
 TEST_F(PluginMode, EncodersReachBothSidesOfASwitchWithoutReportedSteps)
@@ -2340,8 +2344,8 @@ TEST_F(PluginMode, MotorsGoToTheValueThatAPluginRoundsTo)
     for (int i = 1; i <= 7; i++)
     {
         fakeReaper.now -= 0.9; // ten times a second, as by hand
-        Fader(0, 0, At(i / 10.));
-        EXPECT_EQ(At(i / 10.), LastFader(TakeOutput(0), 0)) << "does not pull against the hand";
+        Fader(0, 0, FaderAt(i / 10.));
+        EXPECT_EQ(FaderAt(i / 10.), LastFader(TakeOutput(0), 0)) << "does not pull against the hand";
     }
     EXPECT_EQ(1., Value(0, 0, 0));
     Wait(0.3);
@@ -2353,18 +2357,18 @@ TEST_F(PluginMode, WithoutADelayMotorsDoNotPullAgainstAHand)
 {
     StartPluginMode("0 9 0 0 0 0");
     *Parameter(0, 0, 0) = MakeSwitch("Bypass");
-    Fader(0, 0, At(0.3));
+    Fader(0, 0, FaderAt(0.3));
     fakeReaper.now += 0.04;
     Run();
-    EXPECT_EQ(At(0.3), LastFader(TakeOutput(0), 0));
+    EXPECT_EQ(FaderAt(0.3), LastFader(TakeOutput(0), 0));
     Wait(0.3);
     EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
 
     Button(0, 0x69, PRESS);
     *Parameter(0, 0, 1) = MakeSwitch("Delta");
-    Fader(0, 1, At(0.3));
+    Fader(0, 1, FaderAt(0.3));
     Wait(5.);
-    EXPECT_EQ(At(0.3), LastFader(TakeOutput(0), 1));
+    EXPECT_EQ(FaderAt(0.3), LastFader(TakeOutput(0), 1));
     Button(0, 0x69, RELEASE);
     EXPECT_EQ(0, LastFader(TakeOutput(0), 1));
 }
@@ -2396,16 +2400,16 @@ TEST_F(PluginMode, WithoutMotorsAFaderHasToReachTheParameter)
 {
     StartPluginMode(NO_MOTORS);
     EXPECT_EQ("0.50 ?", GetFaderText(0, 0));
-    Fader(0, 0, At(0.2));
-    Fader(0, 0, At(0.3));
+    Fader(0, 0, FaderAt(0.2));
+    Fader(0, 0, FaderAt(0.3));
     EXPECT_EQ(0.5, Value(0, 0, 0));
     EXPECT_EQ("0.50 ^", GetFaderText(0, 0));
-    Fader(0, 0, At(0.6));
+    Fader(0, 0, FaderAt(0.6));
     EXPECT_NEAR(0.6, Value(0, 0, 0), 1e-4);
     EXPECT_EQ("0.60", GetFaderText(0, 0));
 
     Button(0, 0x01);
-    Fader(0, 0, At(0.7));
+    Fader(0, 0, FaderAt(0.7));
     EXPECT_EQ(0.5, Value(0, 0, 8)) << "another page";
     EXPECT_EQ("0.50 v", GetFaderText(0, 0));
     std::vector<Bytes> messages = TakeOutput(0);
@@ -2417,21 +2421,21 @@ TEST_F(PluginMode, WithoutMotorsAFaderKeepsASwitchThatItMoves)
     StartPluginMode(NO_MOTORS);
     *Parameter(0, 0, 0) = MakeSwitch("Bypass");
     for (int i = 0; i <= 6; i++)
-        Fader(0, 0, At(i / 10.));
+        Fader(0, 0, FaderAt(i / 10.));
     EXPECT_EQ(1., Value(0, 0, 0)) << "the value stayed at 0 until the middle";
     EXPECT_EQ("1.00", GetFaderText(0, 0));
 
     Parameter(0, 0, 0)->value = 0.; // changed in REAPER
     EXPECT_EQ("0.00 v", GetFaderText(0, 0));
-    Fader(0, 0, At(0.7));
+    Fader(0, 0, FaderAt(0.7));
     EXPECT_EQ(0., Value(0, 0, 0));
     Fader(0, 0, 0);
 
     // the same position and value on another effect
-    Fader(0, 0, At(0.3));
+    Fader(0, 0, FaderAt(0.3));
     *Parameter(0, 1, 0) = MakeSwitch("Bypass");
     Button(0, 0x19);
-    Fader(0, 0, At(0.6));
+    Fader(0, 0, FaderAt(0.6));
     EXPECT_EQ(0., Value(0, 1, 0));
 }
 
@@ -2689,6 +2693,62 @@ TEST_F(PluginMode, ReaperHearsWhenAParameterIsReleased)
     EXPECT_TRUE(Parameter(0, 0, 2)->isHeld) << "a finger is still on the fader";
     Button(0, 0x6a, RELEASE);
     EXPECT_FALSE(Parameter(0, 0, 2)->isHeld);
+}
+
+TEST_F(PluginMode, AParameterIsHeldWhileItsFaderOrEncoderIsTouched)
+{
+    StartPluginMode();
+    Encoder(0, 0, 1);
+    Button(0, 0x68, PRESS);
+    Fader(0, 0, 0);
+    Wait(5.);
+    EXPECT_TRUE(Parameter(0, 0, 0)->isHeld) << "a finger is still on the fader";
+    Encoder(0, 0, 1);
+    Button(0, 0x68, RELEASE);
+    EXPECT_TRUE(Parameter(0, 0, 0)->isHeld) << "the V-Pot was just moved";
+    Wait(3.);
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+}
+
+TEST_F(PluginMode, NothingIsLeftBehindWhenTheSurfaceIsCreatedAgain)
+{
+    // as when a setting changes
+    StartPluginMode("0 9 0 0 16");
+    Fader(0, 0, 0);
+    fakeReaper.surfaces.clear();
+    delete units[0];
+    units.clear();
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+    EXPECT_FALSE(Track(0)->effects[0].window);
+}
+
+TEST_F(PluginMode, NothingIsLeftBehindInAnotherProject)
+{
+    StartPluginMode("0 9 0 0 16");
+    Fader(0, 0, 0);
+    fakeReaper.project = 2; // another tab
+    Wait(1.);
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+    EXPECT_FALSE(Track(0)->effects[0].window);
+    fakeReaper.project = 1;
+    Wait(1.);
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0));
+}
+
+TEST_F(PluginMode, WaitingMotorsForgetTheTracks)
+{
+    StartOneUnit();
+    AddEffects();
+    fakeReaper.now += 1.;
+    Run();
+    units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.001); // the motor waits
+    fakeReaper.pendingInput[0].push_back({0x90, PLUGIN, PRESS});
+    fakeReaper.now += 0.01; // too early for the next update of the surface
+    Run();
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 0));
+    Wait(0.04);
+    EXPECT_EQ(8192, LastFader(TakeOutput(0), 0));
 }
 
 TEST_F(PluginMode, NoParameterStaysHeldWhenTheStripsChange)

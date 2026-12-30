@@ -103,6 +103,9 @@ enum
     TARGET_PARAMETER
 };
 
+namespace ReaMCULive
+{
+
 struct Target
 {
     int type;
@@ -122,9 +125,6 @@ struct ParameterMove
     double result;
     bool isHeld; // until TrackFX_EndParamEdit()
 };
-
-namespace ReaMCULive
-{
 
 HostConfig g_host_config;
 REAPER_PLUGIN_HINSTANCE g_hInst;
@@ -353,6 +353,11 @@ static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE], int coun
     return size;
 }
 
+static bool IsPan(int targetType)
+{
+    return targetType == TARGET_PAN || targetType == TARGET_SEND_PAN;
+}
+
 // Gets the value as REAPER shows it, with automation. Returns false when there
 // is none.
 static bool GetTargetValue(const Target* target, double* value)
@@ -365,13 +370,13 @@ static bool GetTargetValue(const Target* target, double* value)
     case TARGET_PAN:
         if (!GetTrackUIVolPan(target->track, &volume, &pan))
             return false;
-        *value = target->type == TARGET_PAN ? pan : volume;
+        *value = IsPan(target->type) ? pan : volume;
         return true;
     case TARGET_SEND_VOLUME:
     case TARGET_SEND_PAN:
         if (!GetTrackSendUIVolPan(target->track, target->send, &volume, &pan))
             return false;
-        *value = target->type == TARGET_SEND_PAN ? pan : volume;
+        *value = IsPan(target->type) ? pan : volume;
         return true;
     case TARGET_PARAMETER:
         *value = TrackFX_GetParamNormalized(target->track, target->effect, target->parameter);
@@ -436,38 +441,9 @@ static int GetTargetPos(const Target* target)
     double value = 0;
     if (!GetTargetValue(target, &value))
         return -1;
-    switch (target->type)
-    {
-    case TARGET_PAN:
-    case TARGET_SEND_PAN:
-        return panToInt14(value);
-    case TARGET_PARAMETER:
+    if (target->type == TARGET_PARAMETER)
         return normalizedToInt14(value);
-    }
-    return volToInt14(value);
-}
-
-static double PosToTargetValue(int type, int pos)
-{
-    switch (type)
-    {
-    case TARGET_PAN:
-    case TARGET_SEND_PAN:
-        return int14ToPan(pos);
-    }
-    return int14ToVol(pos);
-}
-
-static double StepsToTargetChange(int type, int steps)
-{
-    double pan = steps / 31.0;
-    switch (type)
-    {
-    case TARGET_PAN:
-    case TARGET_SEND_PAN:
-        return pan;
-    }
-    return pan * 11.0;
+    return IsPan(target->type) ? panToInt14(value) : volToInt14(value);
 }
 
 static int GetLowestMode(int modemask)
@@ -523,6 +499,7 @@ public:
     // The effect that plug-in mode shows. Its GUID finds it again when the effects
     // change their order.
     MediaTrack* m_effect_track = nullptr; // null when no effect is shown
+    ReaProject* m_effect_project = nullptr; // another one can be active since
     GUID m_effect_guid = {};
     HWND m_effect_window = nullptr; // null when it was not opened here
     int m_parameter_page = 0;
@@ -579,7 +556,9 @@ public:
     // Returns -1 when the effect that was shown is gone.
     int GetEffectIndex() const
     {
-        if (!m_effect_track || !ValidatePtr2(0, m_effect_track, "MediaTrack*"))
+        if (!m_effect_track
+            || !ValidatePtr2(m_effect_project, m_effect_project, "ReaProject*")
+            || !ValidatePtr2(m_effect_project, m_effect_track, "MediaTrack*"))
             return -1;
         int count = TrackFX_GetCount(m_effect_track);
         for (int i = 0; i < count; i++)
@@ -822,7 +801,7 @@ public:
         if (target.type == TARGET_PARAMETER)
             SetParameter(CONTROL_FADER, fader, &target, value / FADER_MAX);
         else
-            SetTargetValue(&target, PosToTargetValue(target.type, value), false);
+            SetTargetValue(&target, IsPan(target.type) ? int14ToPan(value) : int14ToVol(value), false);
     }
 
     void OnRotaryEncoder(int encoder, int value)
@@ -834,10 +813,11 @@ public:
             return;
 
         Target target = GetTarget(CONTROL_ENCODER, encoder);
+        double change = steps / 31.0;
         if (target.type == TARGET_PARAMETER)
             TurnParameter(encoder, &target, steps);
         else
-            SetTargetValue(&target, StepsToTargetChange(target.type, steps), true);
+            SetTargetValue(&target, IsPan(target.type) ? change : change * 11.0, true);
     }
 
     void SetParameter(int control, int strip, const Target* target, double value)
@@ -850,7 +830,7 @@ public:
     {
         ParameterMove* move = &m_parameter_moves[control][strip];
         if (move->isHeld && move->parameter != target->parameter)
-            TrackFX_EndParamEdit(target->track, target->effect, move->parameter);
+            ReleaseParameter(move, target->effect);
         move->parameter = target->parameter;
         move->wanted = wanted;
         move->result = TrackFX_GetParamNormalized(target->track, target->effect, target->parameter);
@@ -867,7 +847,7 @@ public:
         double minimum = 0;
         double maximum = 0;
         double middle = 0;
-        double value = TrackFX_GetParamEx(track, target->effect, target->parameter, &minimum, &maximum, &middle);
+        double pluginValue = TrackFX_GetParamEx(track, target->effect, target->parameter, &minimum, &maximum, &middle);
         bool hasSteps = TrackFX_GetParameterStepSizes(
             track,
             target->effect,
@@ -877,17 +857,19 @@ public:
             &largeStep,
             &isToggle
         );
+        if (hasSteps && isToggle)
+            step = maximum - minimum;
         // JSFX report the resolution of continuous parameters as their step.
         if (hasSteps && step >= PARAMETER_STEP * (maximum - minimum))
         {
-            value = std::clamp(value + steps * step, minimum, maximum);
-            TrackFX_SetParam(track, target->effect, target->parameter, value);
-            value = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
-            RememberMove(CONTROL_ENCODER, encoder, target, value);
+            pluginValue = std::clamp(pluginValue + steps * step, minimum, maximum);
+            TrackFX_SetParam(track, target->effect, target->parameter, pluginValue);
+            double result = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
+            RememberMove(CONTROL_ENCODER, encoder, target, result);
             return;
         }
 
-        value = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
+        double value = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
         const ParameterMove* move = &m_parameter_moves[CONTROL_ENCODER][encoder];
         if (move->parameter == target->parameter && move->result == value)
             value = move->wanted;
@@ -895,7 +877,22 @@ public:
     }
 
     // REAPER keeps a parameter at the value it got, also against automation, until
-    // it hears that the edit has ended.
+    // it hears that the edit has ended. A fader and a V-Pot can hold the same one.
+    void ReleaseParameter(ParameterMove* released, int effect)
+    {
+        released->isHeld = false;
+        for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
+            for (int strip = 0; strip < STRIP_COUNT; strip++)
+            {
+                const ParameterMove* move = &m_parameter_moves[control][strip];
+                if (move->isHeld && move->parameter == released->parameter)
+                    return;
+            }
+        if (effect >= 0)
+            TrackFX_EndParamEdit(m_effect_track, effect, released->parameter);
+    }
+
+    // Releases what is no longer touched, or everything.
     void ReleaseParameters(bool isForced)
     {
         int effect = GetEffectIndex();
@@ -906,11 +903,8 @@ public:
                 if (!move->isHeld)
                     continue;
                 bool isTouched = control == CONTROL_FADER ? IsFaderTouched(strip, m_now) : IsEncoderTouched(strip, m_now);
-                if (isTouched && !isForced)
-                    continue;
-                move->isHeld = false;
-                if (effect >= 0)
-                    TrackFX_EndParamEdit(m_effect_track, effect, move->parameter);
+                if (!isTouched || isForced)
+                    ReleaseParameter(move, effect);
             }
     }
 
@@ -935,6 +929,7 @@ public:
         memset(m_parameter_moves, 0, sizeof(m_parameter_moves));
         CloseEffectWindow();
         m_effect_track = guid ? track : nullptr;
+        m_effect_project = EnumProjects(-1, nullptr, 0);
         m_effect_guid = guid ? *guid : GUID();
         m_parameter_page = 0;
         ShowPage();
@@ -1108,6 +1103,7 @@ public:
                 g_is_split = 1;
             }
             mcu->m_modemask = modemask;
+            memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due)); // for the old mode
             mcu->m_mode = GetLowestMode(mcu->m_is_split ? splitModes : modemask & g_mode_is_global);
             mcu->UpdateModeLeds();
         }
@@ -1328,6 +1324,7 @@ public:
 
     ~CSurf_MCULive()
     {
+        ShowEffect(nullptr, 0); // releases its parameters and closes its window
         g_mcu_list.erase(std::remove(g_mcu_list.begin(), g_mcu_list.end(), this), g_mcu_list.end());
         if (g_mcu_list.empty()) // new surfaces start without a split
         {
@@ -1693,7 +1690,8 @@ public:
     }
 
     // The page buttons of the tracks continue from one unit to the next, so the
-    // current page can be on another unit. Each effect starts on the first unit.
+    // current page can be on another unit. In plug-in mode each unit has its own
+    // pages.
     void ShowPage()
     {
         if (!m_midiout || !m_is_default)
@@ -1843,7 +1841,8 @@ void CSurf_MCULive::RunPluginStrips()
     int count = effect < 0 ? 0 : TrackFX_GetCount(m_effect_track);
     for (int i = 0; i < STRIP_COUNT; i++)
     {
-        // A switch goes to one of its ends, but not against the hand.
+        // The value can differ from the position, as a switch is only on or off, so
+        // the motor waits until the fader has been still for a moment.
         if (!m_fader_touchstate[i] && m_now - m_fader_lasttouch[i] >= FADER_REPOS_SECONDS)
         {
             Target target = GetTarget(CONTROL_FADER, i);

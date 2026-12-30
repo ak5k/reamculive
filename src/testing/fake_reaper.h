@@ -29,7 +29,7 @@ struct FakeParameter
     double minimum = 0.;
     double maximum = 1.;
     double middle = 0.5;   // at the normalized value 0.5
-    double step = 0.;      // 0 when the plug-in reports none
+    double step = 0.;      // as the plug-in reports it, or 0
     bool isToggle = false; // as the plug-in reports it
     double grid = 0.;      // to which the plug-in rounds the values it gets, or 0
     std::string unit;
@@ -87,6 +87,7 @@ struct FakeReaper
     int jogSteps = 0;
     int refreshCount = 0;
     int playState = 0;
+    int project = 1; // the active one, which has the tracks; other projects have none
     int windowCount = 0; // effect windows opened so far
     double automationGain = 1.; // of the volumes that REAPER shows
 
@@ -99,9 +100,8 @@ extern FakeReaper fakeReaper;
 void ResetFakeReaper(int trackCount);
 MediaTrack* GetFakeTrack(int index);
 
-// Between 0 and 1, as the surface sees and sets them
+// Between 0 and 1, as the surface sees it
 double GetNormalized(const FakeParameter& parameter);
-void SetNormalized(FakeParameter* parameter, double value);
 
 // Calls a surface function the way the realtime sanitizer can check it.
 void RunRealtime(IReaperControlSurface* surface);

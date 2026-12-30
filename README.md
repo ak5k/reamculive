@@ -68,9 +68,9 @@ The unit controls one effect on the selected track, starting with the first one.
 
 * A unit without Channel buttons changes the track by going back to the tracks and using Select.
 * Strips without a parameter are blank, and their faders are down. So are all strips when the effect is offline, or when no effect is there.
-* Words that all names on a page start with, such as "Band 1", are left out of the display.
+* When the parameter names are too long for the display, words that all names on a page start with, such as "Band 1", are left out.
 * In touch mode, REAPER writes automation while a fader is touched. A V-Pot, and a fader without a touch sensor, count as touched for three seconds after a move.
-* "Show the effect's window" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or leave plug-in mode. Windows that you have opened yourself stay open.
+* "Show the effect's window in plug-in mode" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or track, or leave plug-in mode. Windows that you have opened yourself stay open.
 
 ### Display
 
@@ -97,7 +97,7 @@ The [monitor window](#monitor-window) shows a mark next to the value of the fade
 
 ### Behringer X-Touch Compact
 
-In MC mode, push the small encoders on the right for Track and Send, and turn the lowest two for Bank and Channel. Flip is below the master fader. The buttons in each channel are, from the top, Solo, Mute, Select and page.
+In MC mode, push the small encoders on the right for Track, Send and Plug-in, and turn the lowest two for Bank and Channel. Flip is below the master fader. The buttons in each channel are, from the top, Solo, Mute, Select and page.
 
 ## Scripts
 

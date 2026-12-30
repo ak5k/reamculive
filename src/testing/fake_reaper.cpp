@@ -184,8 +184,17 @@ static bool FakeGetTrackName(MediaTrack* track, char* name, int size)
     return true;
 }
 
-static bool FakeValidatePtr2(ReaProject*, void* pointer, const char*)
+static ReaProject* FakeEnumProjects(int, char*, int)
 {
+    return (ReaProject*)(uintptr_t)fakeReaper.project;
+}
+
+static bool FakeValidatePtr2(ReaProject* project, void* pointer, const char* type)
+{
+    if (!strcmp(type, "ReaProject*"))
+        return pointer != nullptr;
+    if ((project ? project : FakeEnumProjects(-1, nullptr, 0)) != (ReaProject*)(uintptr_t)1)
+        return false; // has no tracks
     if (pointer == &fakeReaper.master)
         return true;
     for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
@@ -246,6 +255,8 @@ static int FakeNumTracks(bool)
 
 static MediaTrack* FakeGetSelectedTrack(ReaProject*, int index)
 {
+    if (fakeReaper.project != 1)
+        return nullptr;
     for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
         if (track->isSelected && index-- == 0)
             return (MediaTrack*)track.get();
@@ -472,7 +483,7 @@ static void SetRaw(FakeParameter* parameter, double value)
     parameter->value = std::clamp(value, parameter->minimum, parameter->maximum);
 }
 
-void SetNormalized(FakeParameter* parameter, double value)
+static void SetNormalized(FakeParameter* parameter, double value)
 {
     double middle = parameter->middle;
     if (value < 0.5)
@@ -585,7 +596,7 @@ static bool FakeParameterSteps(
 )
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
-    if (!fake || fake->step == 0)
+    if (!fake || (fake->step == 0 && !fake->isToggle))
         return false;
     *step = fake->step;
     *smallStep = *largeStep = 0;
@@ -746,6 +757,7 @@ void ResetFakeReaper(int trackCount)
     FAKE(GetTrack, FakeGetTrack);
     FAKE(GetTrackGUID, FakeGetTrackGUID);
     FAKE(GetTrackName, FakeGetTrackName);
+    FAKE(EnumProjects, FakeEnumProjects);
     FAKE(ValidatePtr2, FakeValidatePtr2);
     FAKE(guidToString, FakeGuidToString);
     FAKE(stringToGuid, FakeStringToGuid);

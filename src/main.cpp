@@ -70,6 +70,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(CreateMIDIOutput),
         REQUIRED_API(CreateTrackSend),
         REQUIRED_API(DB2SLIDER),
+        REQUIRED_API(EnumProjects),
         REQUIRED_API(GetAppVersion),
         REQUIRED_API(GetCursorPosition),
         REQUIRED_API(GetMIDIInputName),
