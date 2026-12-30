@@ -79,7 +79,36 @@ target_include_directories(${PROJECT_NAME}_lib PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(${PROJECT_NAME}_lib PUBLIC reaper-sdk Threads::Threads)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
 
+include(CTest)
 set(OWNED_TARGETS ${PROJECT_NAME}_lib ${PROJECT_NAME})
+if(BUILD_TESTING)
+    FetchContent_Declare(
+        googletest
+        GIT_REPOSITORY https://github.com/google/googletest
+        GIT_TAG v1.18.0
+        GIT_SHALLOW TRUE
+        SYSTEM
+        EXCLUDE_FROM_ALL
+    )
+    set(INSTALL_GTEST OFF)
+    FetchContent_MakeAvailable(googletest)
+
+    add_executable(${PROJECT_NAME}_tests)
+    file(
+        GLOB_RECURSE TEST_SOURCES
+        CONFIGURE_DEPENDS
+        "src/*_test.cpp"
+        "src/testing/*.cpp"
+    )
+    target_sources(${PROJECT_NAME}_tests PRIVATE ${TEST_SOURCES})
+    target_link_libraries(
+        ${PROJECT_NAME}_tests
+        PRIVATE ${PROJECT_NAME}_lib GTest::gtest_main
+    )
+    include(GoogleTest)
+    gtest_discover_tests(${PROJECT_NAME}_tests DISCOVERY_MODE PRE_TEST)
+    list(APPEND OWNED_TARGETS ${PROJECT_NAME}_tests)
+endif()
 
 foreach(target ${OWNED_TARGETS})
     target_compile_features(${target} PRIVATE cxx_std_17)
