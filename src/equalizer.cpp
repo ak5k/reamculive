@@ -79,17 +79,15 @@ struct EqModel
 static const EqModel g_models[EQ_KIND_COUNT] = {
     {},
     {
-        "ReaEQ",
-        "<1919247729",
-        {"VST:<1919247729", "ReaEQ"},
-        nullptr, // its parameters are found by their number
+     "ReaEQ", "<1919247729",
+     {"VST:<1919247729", "ReaEQ"},
+     nullptr, // its parameters are found by their number
         {},
-        {
+     {
             {SCALE_REAEQ_FREQUENCY, 20., 24000., 0.005},
             {SCALE_REAEQ_GAIN, 0., 0., 0.},
             {SCALE_LINEAR, 0., 4., 0.005},
-        },
-        {
+        }, {
             {4, "LoCut", 0},
             {0, "LoShlf", HAS_GAIN},
             {8, "Bell", HAS_GAIN},
@@ -101,14 +99,11 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             {10, "ParBP", 0},
             {9, "BellA", HAS_GAIN},
             {2, "BellA2", HAS_GAIN},
-        },
-    },
+        }, },
     {
-        "Pro-Q 4",
-        "Pro-Q 4",
-        {"VST:<934538646", "Pro-Q 4"},
-        "Band ",
-        {
+     "Pro-Q 4", "Pro-Q 4",
+     {"VST:<934538646", "Pro-Q 4"},
+     "Band ", {
             "Frequency",
             "Gain",
             "Q",
@@ -120,8 +115,7 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             "Used",
             "Dynamics Enabled",
             "Dynamics Auto", // is on for manual
-        },
-        {
+        }, {
             {SCALE_LOGARITHMIC, 10., 30000., 0.005},
             {SCALE_LINEAR, -30., 30., 0.},
             {SCALE_LOGARITHMIC, 0.025, 40., 0.005},
@@ -129,8 +123,7 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             {SCALE_SHOWN, 0., 0., 0.1}, // 0, 6 .. 36, 48, 72 and 96 dB per octave, and brickwall
             {SCALE_LINEAR, -30., 30., 0.5 / 60.},
             {SCALE_SHOWN, 0., 0., 1. / 60.}, // automatic at the end
-        },
-        {
+        }, {
             {2, "LoCut", HAS_SLOPE},
             {1, "LoShlf", HAS_GAIN | HAS_SLOPE | HAS_DYNAMICS},
             {0, "Bell", HAS_GAIN | HAS_SLOPE | HAS_DYNAMICS},
@@ -141,14 +134,11 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             {9, "APass", HAS_SLOPE},
             {7, "Tilt", HAS_GAIN | HAS_SLOPE | HAS_DYNAMICS},
             {8, "FlatT", HAS_GAIN | HAS_SLOPE | HAS_DYNAMICS},
-        },
-    },
+        }, },
     {
-        "ReEQ2",
-        "ReEQ2.jsfx",
-        {"JS:ReEQ2.jsfx", "JS:ReEQ2"},
-        "Filter",
-        {
+     "ReEQ2", "ReEQ2.jsfx",
+     {"JS:ReEQ2.jsfx", "JS:ReEQ2"},
+     "Filter", {
             "Frequency",
             "Gain",
             "Q",
@@ -160,8 +150,7 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             nullptr,
             "Dynamic",
             nullptr,
-        },
-        {
+        }, {
             {SCALE_LOGARITHMIC, 10., 30001.636, 0.005}, // 0 to 104, where 100 is 22050 Hz
             {SCALE_LINEAR, -18., 18., 0.},
             {SCALE_LOGARITHMIC, 0.1, 40., 0.005},
@@ -169,8 +158,7 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             {SCALE_LINEAR, 6., 120., 1. / 19.},
             {SCALE_LINEAR, -24., 24., 0.5 / 48.},
             {SCALE_LINEAR, -60., 0., 1. / 60.},
-        },
-        {
+        }, {
             // The slope parameter is only for cuts, and dynamics are only for shelves and bells.
             {2, "LoCut", HAS_SLOPE},
             {3, "LoShlf", HAS_GAIN | HAS_DYNAMICS},
@@ -186,8 +174,7 @@ static const EqModel g_models[EQ_KIND_COUNT] = {
             {13, "VintHi", HAS_GAIN},
             {1, "LoCutL", HAS_SLOPE}, // legacy
             {5, "HiCutL", HAS_SLOPE},
-        },
-    },
+        }, },
 };
 
 // What an inserted EQ starts with
@@ -198,14 +185,14 @@ struct StartBand
 };
 
 static const StartBand g_start_bands[START_BAND_COUNT] = {
-    {TYPE_LOW_CUT, 80.},
-    {TYPE_LOW_SHELF, 100.},
-    {TYPE_BELL, 250.},
-    {TYPE_BELL, 800.},
-    {TYPE_BELL, 2500.},
-    {TYPE_BELL, 5000.},
+    {   TYPE_LOW_CUT,    80.},
+    { TYPE_LOW_SHELF,   100.},
+    {      TYPE_BELL,   250.},
+    {      TYPE_BELL,   800.},
+    {      TYPE_BELL,  2500.},
+    {      TYPE_BELL,  5000.},
     {TYPE_HIGH_SHELF, 10000.},
-    {TYPE_HIGH_CUT, 16000.},
+    {  TYPE_HIGH_CUT, 16000.},
 };
 
 enum
@@ -809,7 +796,7 @@ int InsertEq(MediaTrack* track, int kind)
     int effect = AddEffect(track, kind);
     if (effect >= 0)
     {
-        TrackFX_SetEnabled(track, effect, false); // it can be heard while the bands change
+        TrackFX_SetEnabled(track, effect, false);                // it can be heard while the bands change
         TrackFX_SetPresetByIndex(track, effect, FACTORY_PRESET); // the user can have another default
         Equalizer equalizer = {};
         DescribeEq(&equalizer, track, effect);

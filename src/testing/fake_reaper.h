@@ -34,21 +34,21 @@ struct FakeParameter
     double grid = 0.;      // to which the plug-in rounds the values it gets, or 0
     std::string unit;
     std::string (*format)(double value) = nullptr; // instead of two decimals and the unit
-    bool isHeld = false; // automation has no effect until TrackFX_EndParamEdit()
-    bool isStuck = false; // only TrackFX_SetEQParam() changes it, after it did so once
+    bool isHeld = false;                           // automation has no effect until TrackFX_EndParamEdit()
+    bool isStuck = false;                          // only TrackFX_SetEQParam() changes it, after it did so once
 };
 
 struct FakeEffect
 {
     GUID guid = {};
-    std::string identifier;          // fx_ident
-    std::string name;                // fx_name
+    std::string identifier;            // fx_ident
+    std::string name;                  // fx_name
     std::vector<std::string> searches; // the names that TrackFX_AddByName finds it with
     std::vector<FakeParameter> parameters;
     std::vector<int> bandTypes; // of ReaEQ, by BANDTYPE; each band has three parameters
     std::vector<bool> areBandsOn;
     bool hasHiddenChange = false; // of a setting of ReaEQ, which gets no undo step until a parameter is set
-    int setCount = 0; // of TrackFX_SetParam()
+    int setCount = 0;             // of TrackFX_SetParam()
     bool isEnabled = true;
     bool isOffline = false;
     HWND window = nullptr; // floating
@@ -96,8 +96,8 @@ struct FakeReaper
     int jogSteps = 0;
     int refreshCount = 0;
     int playState = 0;
-    int project = 1; // the active one, which has the tracks; other projects have none
-    int windowCount = 0; // effect windows opened so far
+    int project = 1;                          // the active one, which has the tracks; other projects have none
+    int windowCount = 0;                      // effect windows opened so far
     std::vector<FakeEffect> installedEffects; // with the defaults of the user
     std::vector<FakeEffect> factoryEffects;   // where the factory preset is different
     int undoBlockDepth = 0;

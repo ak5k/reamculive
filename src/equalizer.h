@@ -8,8 +8,8 @@
 // insert them, and what the parameters of their bands mean. Everybody else asks
 // for "control n of band b". Bands are counted from 0.
 
-#define EQ_BAND_MAX      24 // of the EQs with a fixed number of bands
-#define EQ_TEXT_SIZE     16 // of the buffers for texts, which have up to 6 characters
+#define EQ_BAND_MAX      24   // of the EQs with a fixed number of bands
+#define EQ_TEXT_SIZE     16   // of the buffers for texts, which have up to 6 characters
 #define EQ_GAIN_RANGE_DB 12.0 // the controls go from minus to plus this
 
 namespace ReaMCULive
@@ -47,9 +47,9 @@ enum
 // another number of parameters, such as after adding a band to ReaEQ.
 struct Equalizer
 {
-    int kind;           // EQ_NONE when the effect is not a supported EQ
-    int parameterCount; // of the effect, or 0 while it is offline
-    int bandCount;      // that can be chosen, used or not, or 0 while it is offline
+    int kind;                                          // EQ_NONE when the effect is not a supported EQ
+    int parameterCount;                                // of the effect, or 0 while it is offline
+    int bandCount;                                     // that can be chosen, used or not, or 0 while it is offline
     short parameters[EQ_BAND_MAX][EQ_PARAMETER_COUNT]; // REAPER's numbers, or -1; not for ReaEQ
 };
 

@@ -246,18 +246,7 @@ TEST_F(EqualizerTest, ProQ4ShowsItsBands)
     SetRaw("Band 1 Enabled", 0.);
     EXPECT_EQ("Off", Text(0, EQ_ON));
 
-    const char* types[] = {
-        "Bell",
-        "LoShlf",
-        "LoCut",
-        "HiShlf",
-        "HiCut",
-        "Notch",
-        "BPass",
-        "Tilt",
-        "FlatT",
-        "APass"
-    };
+    const char* types[] = {"Bell", "LoShlf", "LoCut", "HiShlf", "HiCut", "Notch", "BPass", "Tilt", "FlatT", "APass"};
     const bool hasGain[] = {true, true, false, true, false, false, false, true, true, false};
     for (int i = 0; i < 10; i++)
     {

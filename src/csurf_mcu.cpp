@@ -522,19 +522,19 @@ public:
 
     // The effect that plug-in mode shows. Its GUID finds it again when the effects
     // change their order.
-    MediaTrack* m_effect_track = nullptr; // null when no effect is shown
+    MediaTrack* m_effect_track = nullptr;   // null when no effect is shown
     ReaProject* m_effect_project = nullptr; // another one can be active since
     GUID m_effect_guid = {};
-    HWND m_effect_window = nullptr; // null when it was not opened here
-    int m_parameter_page = 0; // or the chosen band of an EQ
-    Equalizer m_equalizer = {}; // when the effect is one
-    bool m_is_following_eq = false; // shows the first EQ of the selected track, and not the first effect
+    HWND m_effect_window = nullptr;           // null when it was not opened here
+    int m_parameter_page = 0;                 // or the chosen band of an EQ
+    Equalizer m_equalizer = {};               // when the effect is one
+    bool m_is_following_eq = false;           // shows the first EQ of the selected track, and not the first effect
     MediaTrack* m_eq_missing_track = nullptr; // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
     signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
 
     int m_fader_pos[FADER_COUNT] = {};
-    int m_known_pos[FADER_COUNT]; // where each fader is, touched or not, or -1
+    int m_known_pos[FADER_COUNT];          // where each fader is, touched or not, or -1
     bool m_is_picked_up[FADER_COUNT] = {}; // the last move since a touch counted
     bool m_fader_touchstate[FADER_COUNT] = {};
     bool m_fader_has_sensor[FADER_COUNT] = {}; // has sent touch messages
@@ -550,7 +550,7 @@ public:
     double m_arrow_lastrun = 0;
     double m_frameupd_lastrun = 0;
 
-    char m_display[DISPLAY_SIZE] = {};                     // the text, also without a display
+    char m_display[DISPLAY_SIZE] = {};                        // the text, also without a display
     char m_strip_texts[2][STRIP_COUNT][STRIP_TEXT_SIZE] = {}; // as last written, by row
     double m_value_display_lastrun = 0;
     bool m_is_value_display_stale = true; // write all values, changed or not
@@ -980,7 +980,8 @@ public:
                 ParameterMove* move = &m_parameter_moves[control][strip];
                 if (!move->isHeld)
                     continue;
-                bool isTouched = control == CONTROL_FADER ? IsFaderTouched(strip, m_now) : IsEncoderTouched(strip, m_now);
+                bool isTouched =
+                    control == CONTROL_FADER ? IsFaderTouched(strip, m_now) : IsEncoderTouched(strip, m_now);
                 if (!isTouched || isForced)
                     ReleaseParameter(move, effect);
             }

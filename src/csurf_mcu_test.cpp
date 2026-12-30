@@ -1287,16 +1287,18 @@ TEST_F(Surface, FaderTextWithAMarkLeavesRoomBetweenTheStrips)
 {
     Start({NO_MOTORS});
     Fader(0, 0, 16383);
+
     const struct
     {
         double db;
         const char* text;
     } cases[] = {
-        {   0.,  "0.0 v"},
+        {    0.,  "0.0 v"},
         { -99.9, "-99.9v"},
         {-120.3, "-120 v"},
-        {-150.,  "-inf v"}
+        { -150., "-inf v"}
     };
+
     for (int i = 0; i < 4; i++)
     {
         Track(0)->volume = pow(10., cases[i].db / 20.);
@@ -2103,6 +2105,7 @@ TEST_F(PluginMode, LightsShowEveryModeOfOneUnit)
 {
     StartOneUnit();
     AddEffects();
+
     const struct
     {
         int button;
@@ -2118,6 +2121,7 @@ TEST_F(PluginMode, LightsShowEveryModeOfOneUnit)
         {0x2b, 0, 0, 1},
         {0x5c, 1, 0, 0}
     };
+
     for (int i = 0; i < 7; i++)
     {
         SCOPED_TRACE(i);
@@ -2130,6 +2134,7 @@ TEST_F(PluginMode, OnlyTheLastUnitChangesMode)
 {
     Start({"0 9 0 0 0", "8 9 1 1 0", "16 9 2 2 0"});
     AddEffects();
+
     const struct
     {
         int button;
@@ -2140,6 +2145,7 @@ TEST_F(PluginMode, OnlyTheLastUnitChangesMode)
         {0x5c, 4},
         {0x5c, 1}
     };
+
     for (int i = 0; i < 4; i++)
     {
         SCOPED_TRACE(i);
@@ -2322,7 +2328,7 @@ TEST_F(PluginMode, EncodersMoveSteppedParametersByOneStep)
     *Parameter(0, 0, 1) = MakeStepped("Used", 0., 1., 0.5, 1.);
     *Parameter(0, 0, 2) = MakeStepped("Shape", 0., 1., 0.5, 1. / 9.);
     *Parameter(0, 0, 3) = MakeStepped("Volume", -60., 12., 0., 0.1); // finer than a small step
-    *Parameter(0, 0, 4) = MakeStepped("On", 0., 1., 0.5, 0.); // a switch without a step
+    *Parameter(0, 0, 4) = MakeStepped("On", 0., 1., 0.5, 0.);        // a switch without a step
     Parameter(0, 0, 4)->isToggle = true;
     Encoder(0, 0, 1);
     EXPECT_NEAR(0.5, Parameter(0, 0, 0)->value, 1e-9);
@@ -2898,16 +2904,18 @@ TEST_F(PluginMode, LongValuesWithAMarkAreNotMisleading)
     FakeParameter* parameter = Parameter(0, 0, 0);
     parameter->minimum = -1e6;
     parameter->maximum = 1e6;
+
     const struct
     {
         double value;
         const char* text;
     } cases[] = {
         {  78.83,  "78.83?"},
-        {1000.04, "1000 ?"},
-        {  10671, "10671?"},
+        {1000.04,  "1000 ?"},
+        {  10671,  "10671?"},
         { 123456, "123456?"}
     };
+
     for (int i = 0; i < 4; i++)
     {
         parameter->value = cases[i].value;

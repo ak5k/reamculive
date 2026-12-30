@@ -85,8 +85,9 @@ static std::string FormatProQ4Threshold(double value)
 FakeEffect MakeProQ4()
 {
     FakeEffect effect;
-    effect.identifier = "C:\\Program Files\\Common Files\\VST3\\FabFilter\\FabFilter Pro-Q 4.vst3<934538646"
-                        "{ED57BD725C60467EA64DD2F400758B6F";
+    effect.identifier =
+        "C:\\Program Files\\Common Files\\VST3\\FabFilter\\FabFilter Pro-Q 4.vst3<934538646"
+        "{ED57BD725C60467EA64DD2F400758B6F";
     effect.name = "VST3: Pro-Q 4 (FabFilter)";
     effect.searches = {"Pro-Q 4", "VST3:Pro-Q 4", "VST:<934538646"};
     for (int i = 1; i <= 24; i++)

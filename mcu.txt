@@ -1,5 +1,3 @@
-// clang-format off
-
 /* 
 
 MCU documentation:
@@ -95,5 +93,3 @@ PC=>MCU:
   Ex vv vv : set volume fader, x=track index, 8=master 
   
 */
-
-// clang-format on
