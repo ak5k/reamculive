@@ -243,6 +243,8 @@ The useful parameters of a plug-in are often far apart or on late pages. A user 
 - The numbers are 0 to 63 and go on over the pages. V-Pots and faders are separate.
 - A control without a mapping keeps its default parameter.
 - The EQs of step 5 keep their layout and can't be mapped: `MCULive_GetFXMapping` returns -2 for them, so that a script can tell why. They are found by the `fx_ident` alone, with the same rule as on a track. A mapping that is already saved for one changes nothing.
+- The highest mapped number of a fader or V-Pot counts as a page, so number 39 can be reached on a plug-in with 10 parameters. The pages between are blank. Clearing it while its page is shown goes to the last page that is left, as removing a band of an EQ does. An effect that is offline has no pages to go to, and shows the same page when it is back.
+- A mapped parameter that the plug-in doesn't have leaves the control blank instead of bringing the default back, and the mapping is kept.
 - A parameter is stored by its number. When an update of the plug-in changes the order, it has to be mapped again.
 - Each unit keeps the mapping of the shown effect loaded, so that the regular update of a surface neither allocates nor reads the saved text. It is loaded when another effect is shown, when the effect gets another number of parameters or comes back online, and when a script changes a mapping.
 - After a change by a script, the motors wait as for other changes in REAPER.
@@ -253,6 +255,7 @@ Seen in REAPER 7.86, and why it is built this way:
 - After a restart, a key is gone when it has a `=`, starts with `[` or `;`, or starts or ends with a space or a tab. A line break splits the entry. The extension replaces these characters with `_`, and with them all control characters and a `[` or `;` at the end. Two plug-ins whose names differ only in them share a mapping. REAPER keeps all other printable characters of ASCII, also `;`, `[`, `]` and spaces inside the key, and `ä`.
 - Keys that differ only in the case of A to Z are the same. This only matters on Linux, for files whose names differ only by that.
 - `GetExtState` returns an empty text for an entry that was deleted or never set.
+- For a parameter that the effect doesn't have, the value is -1 and the name and text are empty. Setting it changes nothing and returns false.
 - `fx_ident` is `C:\Program Files\REAPER (x64)\Plugins\FX\reacomp.dll<1919247213` for ReaComp and `utility/volume` for a JSFX, and empty while the effect is offline.
 
 ## Tests
@@ -275,6 +278,7 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 6: an open chain window follows the unit, and a closed one stays closed.
 - Step 7: a mapped V-Pot and fader, the default after clearing, a change while the effect is shown, other instances, plug-ins and units, and a restart.
 - Step 7: the three EQs refuse mappings, and keep their layout when one is saved.
+- Step 7: the page of the highest mapped number, clearing it while the page is shown, an effect that is offline there, and a parameter that the plug-in doesn't have.
 - Step 7: identifiers that an ini file can't hold, malformed saved text, and invalid arguments.
 
 Hardware checks are done once, on the X-Touch Compact, after all steps. They are not repeated on the BCF2000.

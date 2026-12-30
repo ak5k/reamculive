@@ -630,7 +630,7 @@ public:
     HWND m_effect_window = nullptr;                       // null when it was not opened here
     int m_parameter_page = 0;                             // or the chosen band of an EQ
     Equalizer m_equalizer = {};                           // when the effect is one
-    ParameterMapping m_mapping = {};                      // of the effect; has no effect on an EQ
+    ParameterMapping m_mapping;                           // of the effect; has no effect on an EQ
     bool m_is_mapping_stale = false;                      // a script has changed one
     bool m_is_following_eq = false;                       // a new track starts with its first EQ, whatever is open
     MediaTrack* m_eq_missing_track = nullptr;             // has no EQ, as the one of the setting is not installed
@@ -1245,8 +1245,8 @@ public:
         }
         LoadMapping(&m_mapping, identifier);
         m_is_mapping_stale = false;
-        if (m_equalizer.bandCount > 0)
-            m_parameter_page = std::min(m_parameter_page, m_equalizer.bandCount - 1);
+        if (m_equalizer.parameterCount > 0) // an effect that is offline keeps its page
+            m_parameter_page = std::min(m_parameter_page, GetLastParameterPage());
         ShowPage();
         if (wasEq != IsEqShown())
             for (CSurf_MCULive* mcu : g_mcu_list)
@@ -1315,7 +1315,8 @@ public:
             return std::max(m_equalizer.bandCount - 1, 0);
         int effect = GetEffectIndex();
         int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
-        return std::max(count - 1, 0) / STRIP_COUNT;
+        int last = std::max(count - 1, GetLastMappedNumber(&m_mapping));
+        return std::max(last, 0) / STRIP_COUNT;
     }
 
     void SetParameterPage(int page)
@@ -1692,6 +1693,7 @@ public:
         for (int i = 0; i < STRIP_COUNT; i++)
             m_meter_db[i] = -2 * VU_BOTTOM;
         memset(m_strip_lights, 0xff, sizeof(m_strip_lights));
+        memset(&m_mapping, 0xff, sizeof(m_mapping));
         for (int i = 0; i < BUTTON_COUNT; i++)
         {
             // Marker, nudge, and rewind to record, which are for live functions
@@ -3002,8 +3004,10 @@ static const char* defstring_SetFXMapping =
     "TrackFX_GetNamedConfigParm. The number is 0 to 63 and goes on over the pages of "
     "eight, so 8 is the first strip of page 2. The parameter is REAPER's number, or -1 "
     "to clear the mapping. A control without a mapping has the parameter with its own "
-    "number. Returns false when an argument is invalid, and for ReaEQ, FabFilter Pro-Q "
-    "4 and ReEQ2, which have their own layout.";
+    "number, and one whose parameter the plug-in doesn't have does nothing. The pages go "
+    "up to the highest mapped number, also past the last parameter. Returns false when an "
+    "argument is invalid, and for ReaEQ, FabFilter Pro-Q 4 and ReEQ2, which have their "
+    "own layout and can't be mapped.";
 
 static bool SetFXMapping(const char* fxIdent, int control, int number, int parameter)
 {

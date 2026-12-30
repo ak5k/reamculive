@@ -3291,6 +3291,201 @@ TEST_F(MappingMode, MappingsAreThereWhenTheSurfaceIsCreatedAgain)
     EXPECT_NEAR(0.52, Value(0, 0, 12), 1e-9);
 }
 
+TEST_F(MappingMode, ButtonsReachThePageOfTheHighestMappedNumber)
+{
+    StartMappingMode();
+    Button(0, 0x19); // the JSFX, whose own parameters end on page 2
+    api.setFxMapping(JS_COMPRESSOR, FADER, 33, 4);
+    api.setFxMapping(JS_COMPRESSOR, ENCODER, 38, 3);
+    Run();
+    const int rights[] = {0x2f, 0x55};
+    const int lefts[] = {0x2e, 0x54};
+    for (int i = 0; i < 2; i++)
+    {
+        SCOPED_TRACE(i);
+        Button(0, 0x00);
+        for (int k = 0; k < 6; k++)
+            Button(0, rights[i]);
+        Button(0, 0x05); // page 6, which has nothing
+        Wait(1.);
+        std::vector<Bytes> messages = TakeOutput(0);
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x04));
+        EXPECT_EQ(-1, LastValue(messages, 0x90, 0x05));
+        EXPECT_EQ(std::string(42, ' ') + "P4            ", GetDisplay(0).substr(0, 56));
+        EXPECT_EQ(std::string(42, ' ') + "0.50          ", GetDisplay(0).substr(56));
+        EXPECT_EQ("0.50", GetFaderText(0, 1));
+        EXPECT_EQ("", GetFaderText(0, 0));
+
+        Button(0, lefts[i]); // to page 4, which is only there to pass
+        Wait(1.);
+        messages = TakeOutput(0);
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x03));
+        EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+        EXPECT_EQ(0, LastFader(messages, 1)) << "an unused strip";
+    }
+
+    Button(0, 0x04);
+    Fader(0, 0, 16383);
+    Fader(0, 1, 0);
+    Encoder(0, 0, 63);
+    Encoder(0, 6, 2);
+    for (int i = 0; i < 9; i++)
+        EXPECT_NEAR(i == 4 ? 0. : i == 3 ? 0.51 : 0.5, Value(0, 1, i), 1e-9) << i;
+}
+
+TEST_F(MappingMode, TheLastPageIsOfTheHighestMappingOrParameter)
+{
+    StartMappingMode();
+    const struct
+    {
+        int control;
+        int number;
+        int lastPage; // from 0
+    } cases[] = {
+        {  FADER, 23, 2}, // the plug-in has 20 parameters
+        {  FADER, 24, 3},
+        {ENCODER, 31, 3},
+        {ENCODER, 32, 4},
+        {ENCODER, 63, 7}
+    };
+    for (int i = 0; i < 5; i++)
+    {
+        SCOPED_TRACE(i);
+        api.setFxMapping(COMPRESSOR, cases[i].control, cases[i].number, 0);
+        Button(0, 0x00);
+        TakeOutput(0);
+        for (int k = 0; k < 10; k++)
+            Button(0, 0x2f);
+        std::vector<Bytes> messages = TakeOutput(0);
+        for (int page = 1; page < 8; page++)
+            EXPECT_EQ(page == cases[i].lastPage ? PRESS : page < cases[i].lastPage ? 0 : -1, LastValue(messages, 0x90, page))
+                << page;
+    }
+
+    Button(0, 0x18 + 1); // no other plug-in gets more pages
+    for (int k = 0; k < 10; k++)
+        Button(0, 0x2f);
+    EXPECT_EQ("P9     ", GetStripText(0, 0, 0));
+}
+
+TEST_F(MappingMode, WithoutAnEffectThereIsOnlyOnePage)
+{
+    StartOneUnit();
+    Button(0, PLUGIN);
+    TakeOutput(0);
+    Button(0, 0x2f);
+    Button(0, 0x07);
+    EXPECT_EQ(-1, LastValue(TakeOutput(0), 0x90, 0x00)) << "its light stays on";
+
+    AddCompressors();
+    api.setFxMapping(COMPRESSOR, FADER, 63, 0);
+    Run();
+    Button(0, 0x07);
+    Track(0)->effects.clear();
+    Run();
+    TakeOutput(0);
+    Button(0, 0x2f);
+    Button(0, 0x07);
+    EXPECT_EQ(-1, LastValue(TakeOutput(0), 0x90, 0x00));
+}
+
+TEST_F(MappingMode, ClearingTheLastMappingLeavesAPageThatIsGone)
+{
+    StartMappingMode();
+    api.setFxMapping(COMPRESSOR, FADER, 32, 5);
+    api.setFxMapping(COMPRESSOR, ENCODER, 39, 6);
+    Button(0, 0x04);
+    api.setFxMapping(COMPRESSOR, FADER, 32, -1);
+    Wait(1.);
+    EXPECT_EQ("P7     ", GetStripText(0, 0, 7)) << "the page still has the V-Pot";
+    TakeOutput(0);
+
+    api.setFxMapping(COMPRESSOR, ENCODER, 39, -1); // moves to another page
+    api.setFxMapping(COMPRESSOR, ENCODER, 31, 6);
+    Wait(1.);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x04));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x03));
+    EXPECT_EQ("P7     ", GetStripText(0, 0, 7));
+
+    api.setFxMapping(COMPRESSOR, ENCODER, 31, -1);
+    Wait(1.);
+    messages = TakeOutput(0);
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x02)) << "the last page of the plug-in";
+    EXPECT_EQ("P17    ", GetStripText(0, 0, 0));
+    Button(0, 0x2e);
+    EXPECT_EQ("P9     ", GetStripText(0, 0, 0));
+    api.setFxMapping(COMPRESSOR, FADER, 0, 5);
+    api.setFxMapping(COMPRESSOR, FADER, 0, -1);
+    Wait(1.);
+    EXPECT_EQ("P9     ", GetStripText(0, 0, 0)) << "the shown page still exists";
+}
+
+TEST_F(MappingMode, AnOfflineEffectKeepsThePageOfAMappedNumber)
+{
+    StartMappingMode();
+    FakeEffect* effect = &Track(0)->effects[0];
+    api.setFxMapping(COMPRESSOR, ENCODER, 32, 6);
+    Run();
+    effect->isOffline = true;
+    Button(0, 0x2f); // has nothing to go to, also right after going offline
+    Button(0, 0x04);
+    effect->isOffline = false;
+    Wait(1.);
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0));
+
+    Button(0, 0x04);
+    effect->isOffline = true;
+    Wait(1.);
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+    effect->isOffline = false;
+    Wait(1.);
+    EXPECT_EQ("P7     ", GetStripText(0, 0, 0)) << "the page is still there";
+
+    effect->isOffline = true;
+    Wait(1.);
+    api.setFxMapping(COMPRESSOR, ENCODER, 32, -1);
+    Wait(1.);
+    effect->isOffline = false;
+    Wait(1.);
+    EXPECT_EQ("P17    ", GetStripText(0, 0, 0)) << "the page is gone";
+}
+
+TEST_F(MappingMode, AParameterThatThePluginLostLeavesTheStripBlank)
+{
+    StartMappingMode();
+    Button(0, 0x19); // the JSFX with 9 parameters
+    api.setFxMapping(JS_COMPRESSOR, FADER, 0, 8);
+    api.setFxMapping(JS_COMPRESSOR, ENCODER, 0, 8);
+    api.setFxMapping(JS_COMPRESSOR, FADER, 1, 1000);
+    Wait(1.);
+    Wait(1.);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ("P9     P2     ", GetDisplay(0).substr(0, 14));
+    EXPECT_EQ("0.50", GetFaderText(0, 0));
+    EXPECT_EQ("", GetFaderText(0, 1));
+    EXPECT_EQ(0, LastFader(messages, 1));
+
+    Track(0)->effects[1].parameters.pop_back(); // such as after an update
+    Wait(1.);
+    Wait(1.);
+    messages = TakeOutput(0);
+    EXPECT_EQ("       P2     ", GetDisplay(0).substr(0, 14));
+    EXPECT_EQ("       0.50   ", GetDisplay(0).substr(56, 14));
+    EXPECT_EQ("", GetFaderText(0, 0));
+    EXPECT_EQ(1, LastValue(messages, 0xb0, 0x30)) << "the ring is at its lowest";
+    EXPECT_EQ(0, LastFader(messages, 0)) << "goes down, as other unused faders";
+
+    Fader(0, 0, 9000);
+    Encoder(0, 0, 5);
+    for (int i = 0; i < 8; i++)
+        EXPECT_EQ(0.5, Value(0, 1, i)) << i;
+    Wait(1.);
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 0)) << "goes back down";
+    EXPECT_EQ(8, api.getFxMapping(JS_COMPRESSOR, FADER, 0)) << "the mapping is kept";
+}
+
 TEST_F(MappingMode, AnEffectThatComesBackOnlineHasItsMapping)
 {
     StartOneUnit();

@@ -111,4 +111,12 @@ int GetMappedParameter(const ParameterMapping* mapping, int control, int number)
     return mapping->parameters[control][number];
 }
 
+int GetLastMappedNumber(const ParameterMapping* mapping)
+{
+    int last = MAPPING_NUMBER_COUNT - 1;
+    while (last >= 0 && mapping->parameters[CONTROL_FADER][last] < 0 && mapping->parameters[CONTROL_ENCODER][last] < 0)
+        last--;
+    return last;
+}
+
 } // namespace ReaMCULive
