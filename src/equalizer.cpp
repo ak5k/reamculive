@@ -219,17 +219,28 @@ const char* GetEqKindName(int kind)
     return g_models[kind].name;
 }
 
+// The text is the fx_ident or the fx_name of an effect.
+static int FindKindInText(const char* text, bool isIdentifier)
+{
+    for (int kind = EQ_NONE + 1; kind < EQ_KIND_COUNT; kind++)
+        if (strstr(text, isIdentifier ? g_models[kind].identifier : g_models[kind].name))
+            return kind;
+    return EQ_NONE;
+}
+
 static int FindKind(MediaTrack* track, int effect)
 {
     char text[IDENTIFIER_SIZE] = "";
     TrackFX_GetNamedConfigParm(track, effect, "fx_ident", text, sizeof(text));
-    bool hasIdentifier = text[0] != 0;
-    if (!hasIdentifier) // it is offline
-        TrackFX_GetNamedConfigParm(track, effect, "fx_name", text, sizeof(text));
-    for (int kind = EQ_NONE + 1; kind < EQ_KIND_COUNT; kind++)
-        if (strstr(text, hasIdentifier ? g_models[kind].identifier : g_models[kind].name))
-            return kind;
-    return EQ_NONE;
+    if (text[0])
+        return FindKindInText(text, true);
+    TrackFX_GetNamedConfigParm(track, effect, "fx_name", text, sizeof(text)); // it is offline
+    return FindKindInText(text, false);
+}
+
+bool IsEqIdentifier(const char* identifier)
+{
+    return FindKindInText(identifier, true) != EQ_NONE;
 }
 
 int FindEq(MediaTrack* track)

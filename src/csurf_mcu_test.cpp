@@ -1,6 +1,7 @@
 #include "testing/fake_equalizers.h"
 //
 #include "csurf.h"
+#include "parameter_mapping.h"
 
 #include <gtest/gtest.h>
 
@@ -3723,11 +3724,43 @@ TEST_F(EqMode, EncodersControlTheChosenBand)
     EXPECT_EQ(0., Raw(reEq2, "Filter1 Mode")) << "other bands stay";
 }
 
-TEST_F(EqMode, MappingsDoNotChangeTheLayout)
+TEST_F(EqMode, EqsRefuseMappings)
+{
+    ResetFakeReaper(0); // no unit is needed
+    api = ImportApi();
+    const std::string identifiers[] = {
+        MakeReaEq().identifier,
+        MakeProQ4().identifier,
+        MakeReEq2().identifier,
+        "ReJJ/Equalizer/ReEQ2.jsfx" // installed in another folder
+    };
+    for (const std::string& identifier : identifiers)
+    {
+        SCOPED_TRACE(identifier);
+        EXPECT_FALSE(api.setFxMapping(identifier.c_str(), FADER, 0, 1));
+        EXPECT_FALSE(api.setFxMapping(identifier.c_str(), ENCODER, 0, -1));
+        EXPECT_EQ(-2, api.getFxMapping(identifier.c_str(), FADER, 0));
+        EXPECT_EQ(-2, api.getFxMapping(identifier.c_str(), ENCODER, 63));
+    }
+    EXPECT_TRUE(fakeReaper.savedState.empty());
+    EXPECT_TRUE(api.setFxMapping("ReEQ/ReEQ.jsfx", FADER, 0, 1)) << "the older one has no layout";
+}
+
+TEST_F(EqMode, SavedMappingsDoNotChangeTheLayout)
 {
     StartWithEqs();
-    api.setFxMapping(ReaEq()->identifier.c_str(), FADER, 0, 0);
-    api.setFxMapping(ReaEq()->identifier.c_str(), ENCODER, 0, 2);
+    ReaMCULive::ParameterMapping mapping = {};
+    memset(&mapping, 0xff, sizeof(mapping));
+    mapping.parameters[FADER][0] = 0;
+    mapping.parameters[ENCODER][0] = 2;
+    mapping.parameters[ENCODER][8 * 8 - 1] = 2; // on a page that ReaEQ has no band for
+    const FakeEffect eqs[] = {MakeReaEq(), MakeProQ4(), MakeReEq2()};
+    for (const FakeEffect& eq : eqs)
+    {
+        SaveMapping(&mapping, eq.identifier.c_str());
+        EXPECT_EQ(-2, api.getFxMapping(eq.identifier.c_str(), FADER, 0));
+    }
+
     Button(0, EQ);
     Wait(1.);
     EXPECT_EQ("Freq   Gain   BW     Type                        Band 1", GetRow(0));
@@ -3736,6 +3769,23 @@ TEST_F(EqMode, MappingsDoNotChangeTheLayout)
     Fader(0, 0, FaderAt(0.5));
     EXPECT_EQ(width, Raw(ReaEq(), "BW-Low Shelf"));
     EXPECT_NEAR(0.25, Raw(ReaEq(), "Gain-Low Shelf"), 1e-4) << "0 dB";
+    Button(0, 0x07);
+    EXPECT_EQ(1, GetEqBand(0));
+
+    FakeEffect* proQ4 = &Track(0)->effects[2];
+    GetParameter(proQ4, "Band 1 Used")->value = 1.;
+    Button(0, 0x1a);
+    Fader(0, 0, FaderAt(1.));
+    EXPECT_NEAR(0.7, Raw(proQ4, "Band 1 Gain"), 1e-3) << "12 of -30 to 30 dB";
+    EXPECT_EQ("Band 1 ", GetStripText(0, 0, 7));
+
+    FakeEffect* reEq2 = &Track(1)->effects[1];
+    GetParameter(reEq2, "Filter1 Mode")->value = 2.;
+    Select(1);
+    double frequency = Raw(reEq2, "Filter1 Frequency");
+    Encoder(0, 0, 1);
+    EXPECT_LT(frequency, Raw(reEq2, "Filter1 Frequency"));
+    EXPECT_EQ("Band 1 ", GetStripText(0, 0, 7));
 }
 
 TEST_F(EqMode, TurningTheLastEncoderAddsABand)

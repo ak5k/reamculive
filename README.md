@@ -99,13 +99,13 @@ reaper.MCULive_SetFXMapping(ident, 0, 0, 1) -- fader number 0: parameter 1
 reaper.MCULive_SetFXMapping(ident, 1, 8, 1) -- V-Pot number 8: parameter 1
 ```
 
-* `MCULive_SetFXMapping(fxIdent, control, number, parameter)` maps a parameter. It returns false when `fxIdent` is empty, or when another argument is out of range.
-* `MCULive_GetFXMapping(fxIdent, control, number)` returns the mapped parameter, or -1 when nothing is mapped or an argument is invalid.
+* `MCULive_SetFXMapping(fxIdent, control, number, parameter)` maps a parameter. It returns false when `fxIdent` is empty, when another argument is out of range, and for an EQ with its own layout.
+* `MCULive_GetFXMapping(fxIdent, control, number)` returns the mapped parameter, -1 when nothing is mapped or an argument is invalid, or -2 for an EQ with its own layout.
 * `fxIdent` is the plug-in's whole `fx_ident`. The VST2 and VST3 versions of a plug-in therefore have separate mappings, and moving a plug-in to another folder loses its mapping. REAPER doesn't tell the `fx_ident` of an effect that is offline.
 * `control` is 0 for a fader and 1 for a V-Pot. `number` is 0 to 63 and goes on over the pages of eight, so 8 is the first strip of page 2.
 * `parameter` is REAPER's parameter number, which counts from 0. -1 clears the mapping and brings the default back.
 * A control without a mapping keeps its default parameter, so a parameter can be on more than one control.
-* Mappings change nothing for the [EQs](#eqs) that have their own layout.
+* The [EQs](#eqs) keep their own layout and can't be mapped.
 * When the fader and the V-Pot of a strip have different parameters, the display and the monitor show only the V-Pot's name.
 
 ### EQs

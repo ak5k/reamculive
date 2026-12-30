@@ -2914,12 +2914,15 @@ static const char* defstring_GetFXMapping =
     "int\0const char*,int,int\0"
     "fxIdent,control,number\0"
     "Gets the parameter that MCULive_SetFXMapping has put on a fader or V-Pot, or -1 "
-    "when nothing is mapped or an argument is invalid.";
+    "when nothing is mapped or an argument is invalid. Returns -2 for ReaEQ, FabFilter "
+    "Pro-Q 4 and ReEQ2, which have their own layout and can't be mapped.";
 
 static int GetFXMapping(const char* fxIdent, int control, int number)
 {
     if (!fxIdent || !fxIdent[0])
         return -1;
+    if (IsEqIdentifier(fxIdent))
+        return -2;
     ParameterMapping mapping = {};
     LoadMapping(&mapping, fxIdent);
     return GetMappedParameter(&mapping, control, number);
@@ -2999,12 +3002,13 @@ static const char* defstring_SetFXMapping =
     "TrackFX_GetNamedConfigParm. The number is 0 to 63 and goes on over the pages of "
     "eight, so 8 is the first strip of page 2. The parameter is REAPER's number, or -1 "
     "to clear the mapping. A control without a mapping has the parameter with its own "
-    "number. Returns false when an argument is invalid.";
+    "number. Returns false when an argument is invalid, and for ReaEQ, FabFilter Pro-Q "
+    "4 and ReEQ2, which have their own layout.";
 
 static bool SetFXMapping(const char* fxIdent, int control, int number, int parameter)
 {
     if (!fxIdent || !fxIdent[0] || !IsInRange(control, CONTROL_COUNT) || !IsInRange(number, MAPPING_NUMBER_COUNT)
-        || parameter < -1)
+        || parameter < -1 || IsEqIdentifier(fxIdent))
         return false;
     ParameterMapping mapping = {};
     LoadMapping(&mapping, fxIdent);

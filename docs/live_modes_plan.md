@@ -242,6 +242,7 @@ The useful parameters of a plug-in are often far apart or on late pages. A user 
 - A mapping is for all instances of the plug-in, in all projects and on all units. The formats of a plug-in, such as VST2 and VST3, have separate ones, as `fx_ident` is the path of its file.
 - The numbers are 0 to 63 and go on over the pages. V-Pots and faders are separate.
 - A control without a mapping keeps its default parameter.
+- The EQs of step 5 keep their layout and can't be mapped: `MCULive_GetFXMapping` returns -2 for them, so that a script can tell why. They are found by the `fx_ident` alone, with the same rule as on a track. A mapping that is already saved for one changes nothing.
 - A parameter is stored by its number. When an update of the plug-in changes the order, it has to be mapped again.
 - Each unit keeps the mapping of the shown effect loaded, so that the regular update of a surface neither allocates nor reads the saved text. It is loaded when another effect is shown, when the effect gets another number of parameters or comes back online, and when a script changes a mapping.
 - After a change by a script, the motors wait as for other changes in REAPER.
@@ -273,6 +274,7 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 6: an effect on another track, a closed window, item, input and container effects, both API functions and neither of them, and the setting turned off.
 - Step 6: an open chain window follows the unit, and a closed one stays closed.
 - Step 7: a mapped V-Pot and fader, the default after clearing, a change while the effect is shown, other instances, plug-ins and units, and a restart.
+- Step 7: the three EQs refuse mappings, and keep their layout when one is saved.
 - Step 7: identifiers that an ini file can't hold, malformed saved text, and invalid arguments.
 
 Hardware checks are done once, on the X-Touch Compact, after all steps. They are not repeated on the BCF2000.

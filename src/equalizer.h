@@ -65,6 +65,9 @@ struct EqControl
 
 const char* GetEqKindName(int kind);
 
+// Whether the fx_ident is the one of a supported EQ
+bool IsEqIdentifier(const char* identifier);
+
 void DescribeEq(Equalizer* equalizer, MediaTrack* track, int effect);
 
 // Returns the first supported EQ on the track, or -1.
