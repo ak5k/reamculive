@@ -1514,11 +1514,13 @@ public:
             g_split_bank_offset = 0;
         }
 
-        if (m_midiout)
+        if (m_midiout && AreMotorsOn())
         {
             const unsigned char data[] = {0x08, 0x00}; // reset MCU to stock!
             SendSysex(data, sizeof(data));
         }
+        else if (m_midiout)
+            TurnOffLights(); // the reset moves the motors
         CloseNoReset();
     }
 
@@ -1554,6 +1556,16 @@ public:
             m_motor_delay_ms
         );
         return m_configtmp;
+    }
+
+    void TurnOffLights()
+    {
+        for (int button = 0; button < 0x68; button++)
+            SendButton(button, 0);
+        SendButton(0x73, 0); // rude solo light
+        for (int i = 0; i < STRIP_COUNT; i++)
+            m_midiout->Send(0xb0, 0x30 + i, 0);
+        UpdateMackieDisplay(0, "", DISPLAY_SIZE);
     }
 
     // Opens the ports that are not open yet. Returns whether all are.

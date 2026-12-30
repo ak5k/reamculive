@@ -954,6 +954,30 @@ TEST_F(Surface, MotorSettingIsPartOfTheConfiguration)
     }
 }
 
+// The reset message moves the motors of some units.
+TEST_F(Surface, ClosingWithoutMotorsTurnsTheLightsOffWithoutAReset)
+{
+    Start({NO_MOTORS});
+    Button(0, 0x10);
+    Button(0, 0x29);
+    TakeOutput(0);
+    delete units[0];
+    units.clear();
+
+    std::vector<Bytes> messages = fakeReaper.wires[0]->messages;
+    EXPECT_EQ(0, CountAllFaderMoves(messages));
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x10)) << "mute";
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x29)) << "send";
+    EXPECT_EQ(0, LastValue(messages, 0xb0, 0x37)) << "the last ring";
+    for (const Bytes& message : messages)
+        if (message[0] == 0xf0)
+        {
+            ASSERT_EQ(0x12, message[5]) << "only text for the display";
+            for (size_t i = 7; i + 1 < message.size(); i++)
+                EXPECT_EQ(' ', message[i]);
+        }
+}
+
 // REAPER closes the surface and creates it again at once when a setting changes.
 TEST_F(Surface, ANewSettingWaitsUntilThePortsAreFree)
 {

@@ -106,7 +106,7 @@ Motorized faders don't follow every change in REAPER, such as during automation,
 
 ### Faders without motors
 
-Turn off "Motor faders" in the settings of the control surface when the unit has no motors, or when its faders should stay still. Nothing in REAPER moves the faders then, and a script still can.
+Turn off "Motor faders" in the settings of the control surface when the unit has no motors, or when its faders should stay still. Nothing in REAPER moves the faders then, also when it closes, and a script still can. Turning the setting off resets the unit once more, which can move the faders.
 
 A fader that is away from its value, such as after changing the page, does nothing until it reaches or passes the value. This keeps the volume from jumping. The first move after a start does nothing either, unless it is at the value, since the unit has not told where the fader was.
 

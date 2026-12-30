@@ -92,6 +92,7 @@ A fader without a motor would make the value jump on its first move after a bank
 - The user's own moves are still sent back, also ignored ones, since a unit with motors pulls a released fader back to the last position it was sent.
 - A move only counts when the current value is at the fader's last position, or between its last and new position. Otherwise the fader does nothing until it reaches the value.
 - This needs no list of bank and mode changes, and also covers values that change in REAPER.
+- When REAPER closes, the lights are turned off one by one, as the reset message of an MCU moves the motors.
 - A difference of one of 128 steps is allowed, as cheap faders have few steps.
 - While the position is unknown, such as after a start, only a move to the value counts.
 - A fader counts as touched only after a move that counted, as REAPER writes automation for a touched fader.
