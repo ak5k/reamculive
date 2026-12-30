@@ -3618,13 +3618,13 @@ TEST_F(FocusMode, ScriptsReadTheTrackAndTheEffect)
     EXPECT_EQ("1: A", GetEffectName(0));
 
     const char* names[][2] = {
-        {"VST3: Pro-Q 4 (FabFilter)", "1: Pro-Q 4"},
-        {"JS: Delay w/Stereo Bounce", "1: Delay w/Stereo Bounce"},
-        {"VSTi: Two (Mono) (Maker)", "1: Two (Mono)"},
-        {"VSTi: EZdrummer 3 (Toontrack) (32 out)", "1: EZdrummer 3"},
-        {"Video processor", "1: Video processor"},
-        {"(odd)", "1: (odd)"},
-        {"", "1: "}
+        {             "VST3: Pro-Q 4 (FabFilter)",               "1: Pro-Q 4"},
+        {             "JS: Delay w/Stereo Bounce", "1: Delay w/Stereo Bounce"},
+        {              "VSTi: Two (Mono) (Maker)",            "1: Two (Mono)"},
+        {"VSTi: EZdrummer 3 (Toontrack) (32 out)",           "1: EZdrummer 3"},
+        {                       "Video processor",       "1: Video processor"},
+        {                                 "(odd)",                 "1: (odd)"},
+        {                                      "",                      "1: "}
     };
     FakeEffect* effect = &Track(0)->effects[0];
     for (int i = 0; i < 7; i++)
@@ -3977,7 +3977,10 @@ TEST_F(FocusMode, WindowsThatTheUnitOpensAreNoNewFocus)
     std::vector<FakeEffect>& effects = Track(0)->effects;
     Button(0, PLUGIN);
     Button(0, 0x19);
-    fakeReaper.pendingInput[0] = {{0x90, 0x18, PRESS}, {0x90, 0x1a, PRESS}}; // at once
+    fakeReaper.pendingInput[0] = {
+        {0x90, 0x18, PRESS},
+        {0x90, 0x1a, PRESS}
+    }; // at once
     Wait(1.);
     EXPECT_EQ("1: C", GetEffectName(0));
     EXPECT_FALSE(effects[0].window);

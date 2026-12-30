@@ -632,11 +632,11 @@ public:
     MediaTrack* m_effect_track = nullptr;   // null when no effect is shown
     ReaProject* m_effect_project = nullptr; // another one can be active since
     GUID m_effect_guid = {};
-    HWND m_effect_window = nullptr;           // null when it was not opened here
-    int m_parameter_page = 0;                 // or the chosen band of an EQ
-    Equalizer m_equalizer = {};               // when the effect is one
-    bool m_is_following_eq = false;           // a new track starts with its first EQ, whatever is open
-    MediaTrack* m_eq_missing_track = nullptr; // has no EQ, as the one of the setting is not installed
+    HWND m_effect_window = nullptr;                       // null when it was not opened here
+    int m_parameter_page = 0;                             // or the chosen band of an EQ
+    Equalizer m_equalizer = {};                           // when the effect is one
+    bool m_is_following_eq = false;                       // a new track starts with its first EQ, whatever is open
+    MediaTrack* m_eq_missing_track = nullptr;             // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
     signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
 
@@ -1105,12 +1105,10 @@ public:
         for (const CSurf_MCULive* mcu : g_mcu_list)
             isShown = isShown || IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid);
         for (CSurf_MCULive* mcu : g_mcu_list)
-        {
             if (!isShown)
                 mcu->m_next_effect = g_focus;
             else if (IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid))
                 mcu->m_next_effect = {};
-        }
     }
 
     // Decides what plug-in mode shows: an effect of the track that was selected last,

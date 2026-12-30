@@ -52,7 +52,7 @@ struct FakeEffect
     int setCount = 0;             // of TrackFX_SetParam()
     bool isEnabled = true;
     bool isOffline = false;
-    HWND window = nullptr; // floating
+    HWND window = nullptr;      // floating
     bool isInOpenChain = false; // is the effect that the open chain window of its track shows
 };
 
@@ -76,8 +76,8 @@ struct FakeFocus
 {
     MediaTrack* track = nullptr;
     GUID guid = {};
-    int item = -1;         // the item of the effect, or -1
-    int special = 0;       // the number of an input effect or one in a container, instead of the GUID
+    int item = -1;          // the item of the effect, or -1
+    int special = 0;        // the number of an input effect or one in a container, instead of the GUID
     bool isInChain = false; // the chain window, and not the window of the effect
     bool isFocused = false; // false when, for example, the arrange view has the focus now
 };
@@ -108,8 +108,8 @@ struct FakeReaper
     int jogSteps = 0;
     int refreshCount = 0;
     int playState = 0;
-    int project = 1;                          // the active one, which has the tracks; other projects have none
-    int windowCount = 0;                      // effect windows opened so far
+    int project = 1;     // the active one, which has the tracks; other projects have none
+    int windowCount = 0; // effect windows opened so far
     FakeFocus focus;
     bool hasChainSelection = true;            // the setting chain_sel, since REAPER 7.06
     std::vector<FakeEffect> installedEffects; // with the defaults of the user
