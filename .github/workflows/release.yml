@@ -251,6 +251,6 @@ jobs:
             release-artifacts/**/*.so
             release-artifacts/**/*.dylib
             scripts/example.lua
-            scripts/x_touch_compact.lua
+            scripts/fx_midi_keyboard.lua
           fail_on_unmatched_files: true
           overwrite_files: true

@@ -31,6 +31,8 @@ local function handle(device, status, data1, data2, message)
     show(device, "fader " .. status - 0xe0 .. " moved to " .. (data1 | data2 << 7) / 16383)
   elseif status == 0xf0 then
     show(device, "SysEx message of " .. #message .. " bytes")
+  else -- from other MIDI controllers
+    show(device, string.format("message 0x%02x 0x%02x 0x%02x", status, data1, data2))
   end
 end
 

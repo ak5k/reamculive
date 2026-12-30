@@ -47,7 +47,22 @@ Motorized faders don't follow every change in REAPER, such as during automation,
 
 ### Behringer X-Touch Compact
 
-In MC mode the unit has no buttons for sends, flip and banks. [x_touch_compact.lua](scripts/x_touch_compact.lua) puts them on the transport buttons: Loop is Send, Record is Flip, and Rewind and Forward are Bank left and right. The script explains how to run it whenever REAPER starts. The buttons in each channel are, from the top, Solo, Mute, Select and page.
+In MC mode, push the small encoders on the right for Track and Send, and turn the lowest two for Bank and Channel. Flip is below the master fader. The buttons in each channel are, from the top, Solo, Mute, Select and page.
+
+## Example scripts
+
+| Script | Function |
+| --- | --- |
+| [example.lua](scripts/example.lua) | Shows what a device sends |
+| [fx_midi_keyboard.lua](scripts/fx_midi_keyboard.lua) | Knobs and pads of a MIDI keyboard control effects |
+
+To control effects from a MIDI keyboard:
+
+1. In Preferences > Control/OSC/web, add "MCU Live" and choose the keyboard as its MIDI input.
+2. In the action list, choose New action > Load ReaScript, and load `example.lua` and `fx_midi_keyboard.lua`.
+3. Run `example.lua`, turn a knob and hit a pad. The console shows their numbers.
+4. Terminate `example.lua`, and write the numbers in the tables at the top of `fx_midi_keyboard.lua`.
+5. Select a track with effects and run `fx_midi_keyboard.lua`.
 
 ## ReaScript API
 
