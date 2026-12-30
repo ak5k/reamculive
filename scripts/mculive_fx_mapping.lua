@@ -119,14 +119,39 @@ end
 
 local first_row = 0
 local shown_ident
+local grab -- where the mouse holds the scroll bar, from its top, or nil
+
+-- Scrolls with the wheel or the scroll bar. Returns the top and the height of the
+-- bar, or nil when all rows fit.
+local function scroll(count, row_count, bar_x, is_click)
+  local last = math.max(0, count - row_count)
+  first_row = math.max(0, math.min(first_row - gfx.mouse_wheel / 120 * rows_per_notch, last))
+  local height = math.max(row_height, (gfx.h - list_top) * row_count / count)
+  local travel = gfx.h - list_top - height
+  if last == 0 or travel <= 0 then
+    grab = nil
+    return nil
+  end
+
+  if is_click and gfx.mouse_x >= bar_x and gfx.mouse_y >= list_top then
+    grab = gfx.mouse_y - list_top - first_row / last * travel
+    if grab < 0 or grab >= height then grab = height / 2 end -- next to the bar, which goes to the mouse
+  elseif gfx.mouse_cap & 1 == 0 then
+    grab = nil
+  end
+  if grab then first_row = math.max(0, math.min((gfx.mouse_y - list_top - grab) / travel * last, last)) end
+  return list_top + first_row / last * travel, height
+end
 
 local function show_parameters(effect, name, ident, is_click)
   if ident ~= shown_ident then shown_ident, first_row = ident, 0 end
   local count = call(effect, "GetNumParams")
   local row_count = (gfx.h - list_top) // row_height
-  first_row = math.max(0, math.min(first_row - gfx.mouse_wheel / 120 * rows_per_notch, count - row_count))
-
   local char_width = gfx.measurestr("0")
+  local bar_x = gfx.w - char_width
+  local bar_y, bar_height = scroll(count, row_count, bar_x, is_click)
+  if grab then is_click = false end
+
   local fader_x = math.max(gfx.w, 60 * char_width) - 10 * char_width -- a narrower window cuts the last columns
   local vpot_x = fader_x - 10 * char_width
   local value_x = vpot_x - 17 * char_width
@@ -159,6 +184,13 @@ local function show_parameters(effect, name, ident, is_click)
         clicked_parameter, clicked_control = parameter, control
       end
     end
+  end
+
+  if bar_y then
+    gfx.set(0.15)
+    gfx.rect(bar_x, list_top, char_width, gfx.h - list_top)
+    gfx.set(grab and 0.7 or 0.45)
+    gfx.rect(bar_x, bar_y, char_width, bar_height)
   end
 
   if is_click and is_over_clear then

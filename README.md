@@ -183,7 +183,7 @@ In MC mode, push the small encoders on the right for Track, Send and Plug-in, an
 * A bright number is a mapping, and a dim one in brackets is the default. A dash means that another parameter has taken the default number.
 * The effect can be on a track or an item, an input effect, or in a container. The mapping is for the plug-in, and units use it at once.
 * Clear all removes every mapping of the shown plug-in, also of parameters that it no longer has. You can't undo it.
-* Scroll with the mouse wheel.
+* Scroll with the mouse wheel or the scroll bar.
 
 ### Effects from a MIDI keyboard
 
