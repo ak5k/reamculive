@@ -86,19 +86,18 @@ BEGIN
                     WS_TABSTOP
     RTEXT           "Surface offset (tracks):",IDC_EDIT1_LBL,4,37,72,8
     EDITTEXT        IDC_EDIT1,81,36,24,12,ES_AUTOHSCROLL
-    CONTROL         "Motor faders (turn off for faders without motors, or to keep them still)",
-                    IDC_CHECK2,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,53,
-                    260,10
+    CONTROL         "Motorized faders",IDC_CHECK2,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,4,53,260,10
     RTEXT           "Motor delay (ms):",IDC_EDIT2_LBL,4,69,72,8
     EDITTEXT        IDC_EDIT2,81,68,24,12,ES_AUTOHSCROLL
-    LTEXT           "until a fader follows REAPER; 0 = off",IDC_EDIT2_LBL2,
+    LTEXT           "0 = off",IDC_EDIT2_LBL2,
                     110,69,150,8
     CONTROL         "Ignore fader moves when fader is not being touched",
                     IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,85,
                     260,10
-    CONTROL         "Show the effect's window in plug-in mode",IDC_CHECK3,
+    CONTROL         "Open effect window in plug-in mode",IDC_CHECK3,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,101,260,10
-    RTEXT           "EQ button inserts:",IDC_STATIC,4,119,72,8
+    RTEXT           "Default EQ:",IDC_STATIC,4,119,72,8
     COMBOBOX        IDC_COMBO4,81,117,80,60,CBS_DROPDOWNLIST | WS_VSCROLL | 
                     WS_TABSTOP
 END

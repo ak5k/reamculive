@@ -71,7 +71,7 @@ The unit controls one effect on the selected track, starting with the first one.
 * Strips without a parameter are blank, and their faders are down. So are all strips when the effect is offline, or when no effect is there.
 * When the parameter names are too long for the display, words that all names on a page start with, such as "Band 1", are left out.
 * In touch mode, REAPER writes automation while a fader is touched. A V-Pot, and a fader without a touch sensor, count as touched for three seconds after a move.
-* "Show the effect's window in plug-in mode" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or track, or leave plug-in mode. Windows that you have opened yourself stay open.
+* "Open effect window in plug-in mode" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or track, or leave plug-in mode. Windows that you have opened yourself stay open.
 
 ### EQs
 
@@ -87,7 +87,7 @@ ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson) have their own layou
 All other controls work as in plug-in mode.
 
 * The EQ button shows the first of these EQs on the selected track, and changes nothing in it. When there is none, it inserts one after the other effects. You can undo that in one step.
-* Choose the EQ to insert with "EQ button inserts" in the settings of the control surface. With several units, the setting of the last one counts. When the EQ is not installed, the display says so.
+* Choose the EQ to insert with "Default EQ" in the settings of the control surface. With several units, the setting of the last one counts. When the EQ is not installed, the display says so.
 * An inserted EQ has eight bands that don't change the sound: a low cut that is off, a low shelf, four bells, a high shelf and a high cut that is off.
 * After you have used the EQ button, changing the track shows its first EQ. When the track has none, the strips are blank, and Select and Mute do nothing, until you press the EQ button. After choosing another effect, or without the EQ button, changing the track shows the first effect.
 * A V-Pot is blank when the EQ or the type of the band doesn't have its parameter. ReaEQ has no slope and no dynamics, and a bandwidth in octaves instead of a Q. Dynamics are only for types with a gain. The slope of ReEQ2 is only for cuts.
@@ -106,7 +106,7 @@ Motorized faders don't follow every change in REAPER, such as during automation,
 
 ### Faders without motors
 
-Turn off "Motor faders" in the settings of the control surface when the unit has no motors, or when its faders should stay still. Nothing in REAPER moves the faders then, also when it closes, and a script still can. Turning the setting off resets the unit once more, which can move the faders.
+Turn off "Motorized faders" in the settings of the control surface when the unit has no motors, or when its faders should stay still. Nothing in REAPER moves the faders then, also when it closes, and a script still can. Turning the setting off resets the unit once more, which can move the faders.
 
 A fader that is away from its value, such as after changing the page, does nothing until it reaches or passes the value. This keeps the volume from jumping. The first move after a start does nothing either, unless it is at the value, since the unit has not told where the fader was.
 

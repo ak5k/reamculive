@@ -86,7 +86,7 @@ Select: effect   Mute: on/off   Rec: page   Bank: page
 
 ## Step 3: faders without motors (done)
 
-A fader without a motor would make the value jump on its first move after a bank or mode change, which can be loud. The extension can't detect motors, so the settings of the control surface have a "Motor faders" checkbox, on by default. It is also for units with motors whose faders should stay still. When it is off:
+A fader without a motor would make the value jump on its first move after a bank or mode change, which can be loud. The extension can't detect motors, so the settings of the control surface have a "Motorized faders" checkbox, on by default. It is also for units with motors whose faders should stay still. When it is off:
 
 - The extension never moves a fader on its own, whatever changes in REAPER or on the unit. V-Pot rings, lights and the display keep their feedback, and `MCULive_SetFaderValue` still moves a fader, as the script asks for it.
 - The user's own moves are still sent back, also ignored ones, since a unit with motors pulls a released fader back to the last position it was sent.
@@ -125,7 +125,7 @@ The unit controls one effect on the selected track, which can also be the master
 - One step of a V-Pot moves a switch or a stepped parameter by one step, when the plug-in reports its steps.
 - Units without Channel buttons change tracks by going back to Track mode.
 - Unused strips have a blank display and their faders down.
-- A checkbox in the settings of the control surface, "Show the effect's window", is off by default. When it is on, the window of the current effect opens in Plug-in mode. Choosing another effect or leaving the mode closes it, but windows that the user opened stay open.
+- A checkbox in the settings of the control surface, "Open effect window in plug-in mode", is off by default. When it is on, the window of the current effect opens in Plug-in mode. Choosing another effect or leaving the mode closes it, but windows that the user opened stay open.
 - A flip from before has no effect in Plug-in mode, and comes back with the tracks or sends.
 - When the shown effect is removed, the first one is shown. When the effects change their order, the unit stays on the same effect.
 - An effect that is offline has blank strips, as REAPER gives no values for it.
