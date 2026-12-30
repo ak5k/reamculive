@@ -1,0 +1,528 @@
+#include "fake_reaper.h"
+
+#include "csurf.h"
+
+#include <algorithm>
+#include <stdio.h>
+#include <string.h>
+
+#define REAPERAPI_IMPLEMENT
+#include <reaper_plugin_functions.h>
+
+#if defined(__has_feature)
+#if __has_feature(realtime_sanitizer)
+#include <sanitizer/rtsan_interface.h>
+#define ALLOW_BLOCKING __rtsan::ScopedDisabler allowBlocking;
+#define REALTIME [[clang::nonblocking]]
+#endif
+#endif
+#ifndef ALLOW_BLOCKING
+#define ALLOW_BLOCKING
+#define REALTIME
+#endif
+
+FakeReaper fakeReaper;
+
+// The realtime sanitizer checks our code, not the fakes.
+template <auto function> struct Unchecked;
+
+template <typename Result, typename... Args, Result (*function)(Args...)>
+struct Unchecked<function>
+{
+  static Result call(Args... args)
+  {
+    ALLOW_BLOCKING
+    return function(args...);
+  }
+};
+
+static FakeTrack* ToFake(MediaTrack* track) { return (FakeTrack*)track; }
+
+struct FakeEventList : MIDI_eventlist
+{
+  std::vector<std::vector<int>> events;
+
+  void AddItem(MIDI_event_t*) override {}
+  MIDI_event_t* EnumItems(int* position) override
+  {
+    if (*position >= (int)events.size())
+      return nullptr;
+    return (MIDI_event_t*)events[(*position)++].data();
+  }
+  void DeleteItem(int) override {}
+  int GetSize() override { return 0; }
+  void Empty() override { events.clear(); }
+};
+
+struct FakeInput : midi_Input
+{
+  int device = 0;
+  FakeEventList list;
+
+  void start() override {}
+  void stop() override {}
+  void SwapBufs(unsigned int) override
+  {
+    ALLOW_BLOCKING
+    list.events.clear();
+    for (const Bytes& bytes : fakeReaper.pendingInput[device])
+    {
+      // Sized to the message, so that a sanitizer sees reads past its end.
+      std::vector<int> storage(2 + (std::max(bytes.size(), (size_t)4) + 3) / 4);
+      MIDI_event_t* event = (MIDI_event_t*)storage.data();
+      event->frame_offset = 7;
+      event->size = (int)bytes.size();
+      memcpy(event->midi_message, bytes.data(), bytes.size());
+      list.events.push_back(storage);
+    }
+    fakeReaper.pendingInput[device].clear();
+  }
+  MIDI_eventlist* GetReadBuf() override { return &list; }
+};
+
+struct FakeOutput : midi_Output
+{
+  FakeWire* wire = nullptr;
+
+  ~FakeOutput() override
+  {
+    std::lock_guard<std::mutex> lock(wire->mutex);
+    wire->isClosed = true;
+  }
+  void Add(const Bytes& bytes)
+  {
+    ALLOW_BLOCKING
+    std::lock_guard<std::mutex> lock(wire->mutex);
+    wire->messages.push_back(bytes);
+    wire->changed.notify_all();
+  }
+  void SendMsg(MIDI_event_t* msg, int) override
+  {
+    Add(Bytes(msg->midi_message, msg->midi_message + msg->size));
+  }
+  void Send(unsigned char status, unsigned char data1, unsigned char data2,
+            int) override
+  {
+    Add({status, data1, data2});
+  }
+};
+
+static midi_Input* FakeCreateMIDIInput(int device)
+{
+  FakeInput* input = new FakeInput();
+  input->device = device;
+  return input;
+}
+
+static midi_Output* FakeCreateMIDIOutput(int device, bool, int*)
+{
+  FakeOutput* output = new FakeOutput();
+  fakeReaper.wires[device].reset(new FakeWire());
+  output->wire = fakeReaper.wires[device].get();
+  return output;
+}
+
+static double FakeTimePrecise() { return fakeReaper.now; }
+
+static MediaTrack* FakeGetMasterTrack(ReaProject*)
+{
+  return (MediaTrack*)&fakeReaper.master;
+}
+
+static int FakeGetNumTracks() { return (int)fakeReaper.tracks.size(); }
+
+static MediaTrack* FakeGetTrack(ReaProject*, int index)
+{
+  return (MediaTrack*)fakeReaper.tracks[index].get();
+}
+
+static GUID* FakeGetTrackGUID(MediaTrack* track)
+{
+  return &ToFake(track)->guid;
+}
+
+static bool FakeGetTrackName(MediaTrack* track, char* name, int size)
+{
+  snprintf(name, size, "%s", ToFake(track)->name.c_str());
+  return true;
+}
+
+static bool FakeValidatePtr2(ReaProject*, void* pointer, const char*)
+{
+  for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
+    if (track.get() == pointer)
+      return true;
+  return false;
+}
+
+static void FakeGuidToString(const GUID* guid, char* text)
+{
+  snprintf(text, 64, "{%lu}", (unsigned long)guid->Data1);
+}
+
+static void FakeStringToGuid(const char* text, GUID* guid)
+{
+  unsigned long value = 0;
+  *guid = {};
+  if (sscanf(text, "{%lu}", &value) == 1)
+    guid->Data1 = value;
+}
+
+static int FakeGetProjExtState(ReaProject*, const char*, const char* key,
+                               char* value, int size)
+{
+  snprintf(value, size, "%s", fakeReaper.projectState[key].c_str());
+  return (int)strlen(value);
+}
+
+static int FakeSetProjExtState(ReaProject*, const char*, const char* key,
+                               const char* value)
+{
+  fakeReaper.projectState[key] = value;
+  fakeReaper.projectStateWriteCount++;
+  return 1;
+}
+
+static MediaTrack* FakeTrackFromID(int index, bool)
+{
+  if (index == 0)
+    return (MediaTrack*)&fakeReaper.master;
+  if (index < 0 || index > (int)fakeReaper.tracks.size())
+    return nullptr;
+  return (MediaTrack*)fakeReaper.tracks[index - 1].get();
+}
+
+static int FakeTrackToID(MediaTrack* track, bool)
+{
+  if (ToFake(track) == &fakeReaper.master)
+    return 0;
+  for (int i = 0; i < (int)fakeReaper.tracks.size(); i++)
+    if (fakeReaper.tracks[i].get() == ToFake(track))
+      return i + 1;
+  return -1;
+}
+
+static int FakeNumTracks(bool) { return (int)fakeReaper.tracks.size(); }
+
+static MediaTrack* FakeGetSelectedTrack(ReaProject*, int index)
+{
+  for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
+    if (track->isSelected && index-- == 0)
+      return (MediaTrack*)track.get();
+  return nullptr;
+}
+
+static void FakeSetOnlyTrackSelected(MediaTrack* track)
+{
+  for (const std::unique_ptr<FakeTrack>& other : fakeReaper.tracks)
+    other->isSelected = other.get() == ToFake(track);
+}
+
+static bool FakeOnSelectedChange(MediaTrack* track, int selected)
+{
+  FakeTrack* fake = ToFake(track);
+  fake->isSelected = selected < 0 ? !fake->isSelected : selected != 0;
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+  {
+    surface->SetSurfaceSelected(track, fake->isSelected);
+    if (fake->isSelected)
+      surface->OnTrackSelection(track);
+  }
+  return fake->isSelected;
+}
+
+static int FakeGetTrackNumSends(MediaTrack* track, int category)
+{
+  if (category > 0)
+    return ToFake(track)->hardwareOutputCount;
+  return category == 0 ? (int)ToFake(track)->sends.size() : 0;
+}
+
+static double FakeGetTrackSendInfo(MediaTrack* track, int category, int index,
+                                   const char* name)
+{
+  if (category != 0 || index < 0 || index >= (int)ToFake(track)->sends.size())
+    return 0.;
+  const FakeSend& send = ToFake(track)->sends[index];
+  if (!strcmp(name, "P_DESTTRACK"))
+    return (double)(uintptr_t)send.target;
+  if (!strcmp(name, "D_VOL"))
+    return send.volume;
+  if (!strcmp(name, "D_PAN"))
+    return send.pan;
+  return !strcmp(name, "B_MUTE") && send.isMuted;
+}
+
+static bool FakeSetTrackSendInfo(MediaTrack* track, int category, int index,
+                                 const char* name, double value)
+{
+  if (category != 0 || index < 0 || index >= (int)ToFake(track)->sends.size())
+    return false;
+  if (!strcmp(name, "B_MUTE"))
+    ToFake(track)->sends[index].isMuted = value != 0;
+  return true;
+}
+
+static int FakeCreateTrackSend(MediaTrack* track, MediaTrack* target)
+{
+  if (!target) // as the SDK documents
+    return ToFake(track)->hardwareOutputCount++;
+  ToFake(track)->sends.push_back({target, 1., 0., false});
+  return (int)ToFake(track)->sends.size() - 1;
+}
+
+static double FakeOnSendVolumeChange(MediaTrack* track, int index, double value,
+                                     bool isRelative)
+{
+  FakeSend& send = ToFake(track)->sends[index];
+  send.volume = isRelative ? send.volume + value : value;
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    surface->Extended(CSURF_EXT_SETSENDVOLUME, track, &index, &send.volume);
+  return send.volume;
+}
+
+static double FakeOnSendPanChange(MediaTrack* track, int index, double value,
+                                  bool isRelative)
+{
+  FakeSend& send = ToFake(track)->sends[index];
+  send.pan = isRelative ? send.pan + value : value;
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    surface->Extended(CSURF_EXT_SETSENDPAN, track, &index, &send.pan);
+  return send.pan;
+}
+
+static double FakeOnVolumeChange(MediaTrack* track, double value,
+                                 bool isRelative)
+{
+  double* volume = &ToFake(track)->volume;
+  *volume = isRelative ? *volume + value : value;
+  return *volume;
+}
+
+static double FakeOnPanChange(MediaTrack* track, double value, bool isRelative)
+{
+  double* pan = &ToFake(track)->pan;
+  *pan = isRelative ? *pan + value : value;
+  return *pan;
+}
+
+static bool FakeOnMuteChange(MediaTrack* track, int mute)
+{
+  bool* isMuted = &ToFake(track)->isMuted;
+  *isMuted = mute < 0 ? !*isMuted : mute != 0;
+  return *isMuted;
+}
+
+static bool FakeOnSoloChange(MediaTrack* track, int solo)
+{
+  bool* isSoloed = &ToFake(track)->isSoloed;
+  *isSoloed = solo < 0 ? !*isSoloed : solo != 0;
+  return *isSoloed;
+}
+
+static void FakeSoloAllTracks(int solo)
+{
+  for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
+    track->isSoloed = solo != 0;
+}
+
+static void FakeSetSurfaceVolume(MediaTrack* track, double volume,
+                                 IReaperControlSurface* ignored)
+{
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    if (surface != ignored)
+      surface->SetSurfaceVolume(track, volume);
+}
+
+static void FakeSetSurfacePan(MediaTrack* track, double pan,
+                              IReaperControlSurface* ignored)
+{
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    if (surface != ignored)
+      surface->SetSurfacePan(track, pan);
+}
+
+static void FakeSetSurfaceMute(MediaTrack* track, bool mute,
+                               IReaperControlSurface* ignored)
+{
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    if (surface != ignored)
+      surface->SetSurfaceMute(track, mute);
+}
+
+static void FakeSetSurfaceSolo(MediaTrack* track, bool solo,
+                               IReaperControlSurface* ignored)
+{
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    if (surface != ignored)
+      surface->SetSurfaceSolo(track, solo);
+}
+
+static void FakeResetAllCachedVolPanStates()
+{
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    surface->ResetCachedVolPanStates();
+}
+
+static void FakeUpdateAllExternalSurfaces()
+{
+  fakeReaper.refreshCount++;
+  for (IReaperControlSurface* surface : fakeReaper.surfaces)
+  {
+    surface->SetTrackListChange();
+    for (int i = 0; i <= (int)fakeReaper.tracks.size(); i++)
+    {
+      MediaTrack* track = FakeTrackFromID(i, true);
+      const FakeTrack* fake = ToFake(track);
+      surface->SetTrackTitle(track, fake->name.c_str());
+      surface->SetSurfaceVolume(track, fake->volume);
+      surface->SetSurfacePan(track, fake->pan);
+      surface->SetSurfaceMute(track, fake->isMuted);
+      surface->SetSurfaceSolo(track, fake->isSoloed);
+      surface->SetSurfaceSelected(track, fake->isSelected);
+    }
+  }
+}
+
+static double FakeGetPeakInfo(MediaTrack* track, int)
+{
+  return ToFake(track)->peak;
+}
+
+// Not REAPER's curve: -60 dB to +12 dB in a straight line
+static double FakeDB2SLIDER(double db)
+{
+  return std::clamp((db + 60.) / 72., 0., 1.) * 1000.;
+}
+
+static double FakeSLIDER2DB(double position)
+{
+  return position / 1000. * 72. - 60.;
+}
+
+static void FakeMain_OnCommand(int command, int)
+{
+  fakeReaper.commands.push_back(command);
+}
+
+static void FakeKbd_OnMidiEvent(MIDI_event_t* event, int)
+{
+  fakeReaper.actionEvents.push_back(
+    Bytes(event->midi_message, event->midi_message + 3));
+}
+
+static void FakeOnArrow(int, bool) { fakeReaper.arrowCount++; }
+
+static void FakeOnRewFwd(int, int steps) { fakeReaper.jogSteps += steps; }
+
+static int FakeGetPlayState() { return fakeReaper.playState; }
+
+static double FakeGetPosition() { return 0.; }
+
+static void* FakeProjectConfigVarAddr(ReaProject*, int offset)
+{
+  static double values[8] = {};
+  return &values[offset];
+}
+
+static int FakePlugin_register(const char* name, void* pointer)
+{
+  fakeReaper.registered[name] = pointer;
+  return 1;
+}
+
+static bool FakeRealloc(char**, int*, int) { return false; }
+
+static int FakeGetNumMIDIDevices() { return 0; }
+
+const char* __localizeFunc(const char* text, const char*, int) { return text; }
+
+HWND __localizeDialog(HINSTANCE, const char*, HWND, DLGPROC, LPARAM, int)
+{
+  return nullptr;
+}
+
+#define FAKE(name, function) name = &Unchecked<&function>::call
+
+void ResetFakeReaper(int trackCount)
+{
+  fakeReaper = {};
+  for (int i = 0; i < trackCount; i++)
+  {
+    std::unique_ptr<FakeTrack> track(new FakeTrack());
+    track->guid = {};
+    track->guid.Data1 = i + 1;
+    track->name = "Track " + std::to_string(i + 1);
+    fakeReaper.tracks.push_back(std::move(track));
+  }
+  fakeReaper.master.name = "MASTER";
+
+  FAKE(CreateMIDIInput, FakeCreateMIDIInput);
+  FAKE(CreateMIDIOutput, FakeCreateMIDIOutput);
+  FAKE(time_precise, FakeTimePrecise);
+  FAKE(GetMasterTrack, FakeGetMasterTrack);
+  FAKE(GetNumTracks, FakeGetNumTracks);
+  FAKE(GetTrack, FakeGetTrack);
+  FAKE(GetTrackGUID, FakeGetTrackGUID);
+  FAKE(GetTrackName, FakeGetTrackName);
+  FAKE(ValidatePtr2, FakeValidatePtr2);
+  FAKE(guidToString, FakeGuidToString);
+  FAKE(stringToGuid, FakeStringToGuid);
+  FAKE(GetProjExtState, FakeGetProjExtState);
+  FAKE(SetProjExtState, FakeSetProjExtState);
+  FAKE(CSurf_TrackFromID, FakeTrackFromID);
+  FAKE(CSurf_TrackToID, FakeTrackToID);
+  FAKE(CSurf_NumTracks, FakeNumTracks);
+  FAKE(GetSelectedTrack, FakeGetSelectedTrack);
+  FAKE(SetOnlyTrackSelected, FakeSetOnlyTrackSelected);
+  FAKE(CSurf_OnSelectedChange, FakeOnSelectedChange);
+  FAKE(GetTrackNumSends, FakeGetTrackNumSends);
+  FAKE(GetTrackSendInfo_Value, FakeGetTrackSendInfo);
+  FAKE(SetTrackSendInfo_Value, FakeSetTrackSendInfo);
+  FAKE(CreateTrackSend, FakeCreateTrackSend);
+  FAKE(CSurf_OnSendVolumeChange, FakeOnSendVolumeChange);
+  FAKE(CSurf_OnSendPanChange, FakeOnSendPanChange);
+  FAKE(CSurf_OnVolumeChange, FakeOnVolumeChange);
+  FAKE(CSurf_OnPanChange, FakeOnPanChange);
+  FAKE(CSurf_OnMuteChange, FakeOnMuteChange);
+  FAKE(CSurf_OnSoloChange, FakeOnSoloChange);
+  FAKE(SoloAllTracks, FakeSoloAllTracks);
+  // These call the surfaces back, so the sanitizer keeps checking.
+  CSurf_SetSurfaceVolume = FakeSetSurfaceVolume;
+  CSurf_SetSurfacePan = FakeSetSurfacePan;
+  CSurf_SetSurfaceMute = FakeSetSurfaceMute;
+  CSurf_SetSurfaceSolo = FakeSetSurfaceSolo;
+  CSurf_ResetAllCachedVolPanStates = FakeResetAllCachedVolPanStates;
+  TrackList_UpdateAllExternalSurfaces = FakeUpdateAllExternalSurfaces;
+  FAKE(Track_GetPeakInfo, FakeGetPeakInfo);
+  FAKE(DB2SLIDER, FakeDB2SLIDER);
+  FAKE(SLIDER2DB, FakeSLIDER2DB);
+  FAKE(Main_OnCommand, FakeMain_OnCommand);
+  FAKE(kbd_OnMidiEvent, FakeKbd_OnMidiEvent);
+  FAKE(CSurf_OnArrow, FakeOnArrow);
+  FAKE(CSurf_OnRewFwd, FakeOnRewFwd);
+  FAKE(GetPlayState, FakeGetPlayState);
+  FAKE(GetPlayPosition, FakeGetPosition);
+  FAKE(GetCursorPosition, FakeGetPosition);
+  FAKE(projectconfig_var_addr, FakeProjectConfigVarAddr);
+  FAKE(plugin_register, FakePlugin_register);
+  FAKE(realloc_cmd_ptr, FakeRealloc);
+  FAKE(GetNumMIDIInputs, FakeGetNumMIDIDevices);
+  FAKE(GetNumMIDIOutputs, FakeGetNumMIDIDevices);
+
+  static int surfaceRate = 30;
+  ReaMCULive::g_host_config = {&surfaceRate, 1, 2, 3, 4, 5};
+  ReaMCULive::RegisterAPI();
+}
+
+MediaTrack* GetFakeTrack(int index)
+{
+  return (MediaTrack*)fakeReaper.tracks[index].get();
+}
+
+static void CallRun(IReaperControlSurface* surface) noexcept REALTIME
+{
+  surface->Run();
+}
+
+void RunRealtime(IReaperControlSurface* surface) { CallRun(surface); }

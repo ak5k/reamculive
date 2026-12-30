@@ -70,7 +70,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
     REQUIRED_API(GetCursorPosition),
     REQUIRED_API(GetMIDIInputName),
     REQUIRED_API(GetMIDIOutputName),
-    REQUIRED_API(GetMasterTrack),
     REQUIRED_API(GetNumMIDIInputs),
     REQUIRED_API(GetNumMIDIOutputs),
     REQUIRED_API(GetNumTracks),
@@ -85,7 +84,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
     REQUIRED_API(GetTrackSendInfo_Value),
     REQUIRED_API(Main_OnCommand),
     REQUIRED_API(SLIDER2DB),
-    REQUIRED_API(SendMIDIMessageToHardware),
     REQUIRED_API(SetOnlyTrackSelected),
     REQUIRED_API(SetProjExtState),
     REQUIRED_API(SetTrackSendInfo_Value),
@@ -101,6 +99,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
     REQUIRED_API(plugin_register),
     REQUIRED_API(projectconfig_var_addr),
     REQUIRED_API(projectconfig_var_getoffs),
+    REQUIRED_API(realloc_cmd_ptr),
     REQUIRED_API(stringToGuid),
     REQUIRED_API(time_precise),
   };
