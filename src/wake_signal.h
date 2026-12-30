@@ -4,7 +4,7 @@
 // thread. C++17 has no such type.
 struct WakeSignal
 {
-  void* handle;
+    void* handle;
 };
 
 bool CreateWakeSignal(WakeSignal* signal);

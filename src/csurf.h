@@ -11,12 +11,12 @@ namespace ReaMCULive
 // for projectconfig_var_addr().
 struct HostConfig
 {
-  int* surfaceRate; // updates per second
-  int timeMode;
-  int timeMode2;
-  int timeOffset;
-  int measureOffset;
-  int metronome;
+    int* surfaceRate; // updates per second
+    int timeMode;
+    int timeMode2;
+    int timeOffset;
+    int measureOffset;
+    int metronome;
 };
 
 extern HostConfig g_host_config;
@@ -27,7 +27,6 @@ extern reaper_csurf_reg_t csurf_mcuex_reg;
 
 void RegisterAPI();
 
-midi_Output*
-CreateThreadedMIDIOutput(midi_Output* output); // returns null on null
+midi_Output* CreateThreadedMIDIOutput(midi_Output* output); // returns null on null
 
 } // namespace ReaMCULive

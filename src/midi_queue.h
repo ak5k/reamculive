@@ -10,9 +10,9 @@
 // Positions only grow and wrap around as unsigned integers.
 struct MidiQueue
 {
-  unsigned char bytes[MIDI_QUEUE_SIZE];
-  std::atomic<unsigned int> writePosition;
-  std::atomic<unsigned int> readPosition;
+    unsigned char bytes[MIDI_QUEUE_SIZE];
+    std::atomic<unsigned int> writePosition;
+    std::atomic<unsigned int> readPosition;
 };
 
 // Copies the message into the queue. Returns false when it does not fit.
