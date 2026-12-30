@@ -21,6 +21,31 @@ struct FakeSend
     bool isMuted;
 };
 
+// Behaves as seen in REAPER 7.86.
+struct FakeParameter
+{
+    std::string name;
+    double value = 0.; // in the units of the plug-in
+    double minimum = 0.;
+    double maximum = 1.;
+    double middle = 0.5;   // at the normalized value 0.5
+    double step = 0.;      // 0 when the plug-in reports none
+    bool isToggle = false; // as the plug-in reports it
+    double grid = 0.;      // to which the plug-in rounds the values it gets, or 0
+    std::string unit;
+    bool isHeld = false; // automation has no effect until TrackFX_EndParamEdit()
+};
+
+struct FakeEffect
+{
+    GUID guid = {};
+    std::vector<FakeParameter> parameters;
+    bool isEnabled = true;
+    bool isOffline = false;
+    HWND window = nullptr; // floating
+    bool isInOpenChain = false;
+};
+
 struct FakeTrack
 {
     GUID guid;
@@ -33,6 +58,7 @@ struct FakeTrack
     bool isSelected = false;
     std::vector<FakeSend> sends;
     int hardwareOutputCount = 0;
+    std::vector<FakeEffect> effects;
 };
 
 // What a surface sent to one MIDI output. Its thread writes, the test reads.
@@ -61,6 +87,7 @@ struct FakeReaper
     int jogSteps = 0;
     int refreshCount = 0;
     int playState = 0;
+    int windowCount = 0; // effect windows opened so far
     double automationGain = 1.; // of the volumes that REAPER shows
 
     std::map<int, std::unique_ptr<FakeWire>> wires; // by output device
@@ -71,6 +98,10 @@ extern FakeReaper fakeReaper;
 
 void ResetFakeReaper(int trackCount);
 MediaTrack* GetFakeTrack(int index);
+
+// Between 0 and 1, as the surface sees and sets them
+double GetNormalized(const FakeParameter& parameter);
+void SetNormalized(FakeParameter* parameter, double value);
 
 // Calls a surface function the way the realtime sanitizer can check it.
 void RunRealtime(IReaperControlSurface* surface);

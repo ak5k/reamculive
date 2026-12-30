@@ -280,6 +280,55 @@ static void AddSend(int from, int to, double volume)
     Track(from)->sends.push_back({GetFakeTrack(to), volume, 0.25, false});
 }
 
+static FakeParameter* Parameter(int track, int effect, int parameter)
+{
+    return &Track(track)->effects[effect].parameters[parameter];
+}
+
+// The normalized value
+static double Value(int track, int effect, int parameter)
+{
+    return GetNormalized(*Parameter(track, effect, parameter));
+}
+
+// The parameters are named P1, P2 and so on, and are in the middle.
+static FakeEffect MakeEffect(int parameterCount)
+{
+    static int id = 0;
+    FakeEffect effect;
+    effect.guid.Data1 = ++id;
+    for (int i = 0; i < parameterCount; i++)
+    {
+        FakeParameter parameter;
+        parameter.name = "P" + std::to_string(i + 1);
+        parameter.value = 0.5;
+        effect.parameters.push_back(parameter);
+    }
+    return effect;
+}
+
+// A parameter that reports its step, at 0
+static FakeParameter MakeStepped(const char* name, double minimum, double maximum, double middle, double step)
+{
+    FakeParameter parameter;
+    parameter.name = name;
+    parameter.minimum = minimum;
+    parameter.maximum = maximum;
+    parameter.middle = middle;
+    parameter.step = step;
+    parameter.isToggle = step == maximum - minimum;
+    return parameter;
+}
+
+// Is 0 or 1 and does not report it, as REAPER's own Bypass and Delta
+static FakeParameter MakeSwitch(const char* name)
+{
+    FakeParameter parameter;
+    parameter.name = name;
+    parameter.grid = 1.;
+    return parameter;
+}
+
 // Script API
 
 TEST_F(Surface, ScriptsReceiveMidiWithDefaultsDisabled)
@@ -1572,15 +1621,15 @@ TEST_F(Surface, TransportButtonsHaveLiveFunctions)
     EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "back to tracks";
 }
 
-TEST_F(Surface, ForwardAndRecordDoNothing)
+TEST_F(Surface, RecordDoesNothing)
 {
     StartOneUnit();
-    Button(0, 0x5c);
     Button(0, 0x5f);
     EXPECT_EQ(std::vector<int>(), fakeReaper.commands);
     EXPECT_EQ(0, fakeReaper.jogSteps);
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(-1, LastValue(messages, 0x90, 0x29)) << "the mode stays";
+    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x2b)) << "the mode stays";
     EXPECT_EQ(-1, LastValue(messages, 0x90, 0x32)) << "flip stays";
 }
 
@@ -1695,6 +1744,7 @@ TEST_F(Surface, ScriptsCanReplaceTransportButtons)
 
         std::vector<Bytes> messages = TakeOutput(0);
         EXPECT_EQ(-1, LastValue(messages, 0x90, 0x29)) << "the mode stays";
+        EXPECT_EQ(-1, LastValue(messages, 0x90, 0x2b)) << "the mode stays";
         EXPECT_EQ(-1, LastValue(messages, 0x90, 0x32)) << "flip stays";
     }
 }
@@ -1931,4 +1981,943 @@ TEST_F(Surface, DevicesAreNumberedByOffset)
     Start({"8 9 1 1 0", "0 9 0 0 0"});
     EXPECT_EQ(0, api.getDevice(0, 0));
     EXPECT_EQ(1, api.getDevice(1, 0));
+}
+
+// Plug-in mode
+
+#define PLUGIN 0x2b
+
+// Fader position of a normalized value
+static int At(double value)
+{
+    return (int)(value * 16383. + 0.5);
+}
+
+class PluginMode : public Surface
+{
+protected:
+    // Track 1 is selected and has effects with 20, 3 and 200 parameters.
+    void AddEffects()
+    {
+        Track(0)->isSelected = true;
+        Track(0)->effects = {MakeEffect(20), MakeEffect(3), MakeEffect(200)};
+    }
+
+    void StartPluginMode(const char* config = "0 9 0 0 0")
+    {
+        Start({config}, 20);
+        AddEffects();
+        Button(0, PLUGIN);
+        Wait(1.);
+        TakeOutput(0);
+    }
+
+    void Wait(double seconds)
+    {
+        fakeReaper.now += seconds;
+        Run();
+    }
+
+    void Encoder(int unit, int encoder, int steps)
+    {
+        Receive(unit, {0xb0, (unsigned char)(0x10 + encoder), (unsigned char)(steps < 0 ? 0x40 - steps : steps)});
+    }
+
+    // Everything but the time display, which is repeated all the time
+    std::vector<Bytes> TakeStripOutput()
+    {
+        std::vector<Bytes> messages;
+        for (const Bytes& message : TakeOutput(0))
+            if (message[0] != 0xb0 || message[1] < 0x40)
+                messages.push_back(message);
+        return messages;
+    }
+
+    void ExpectModeLights(int unit, int track, int send, int plugin)
+    {
+        std::vector<Bytes> messages = TakeOutput(unit);
+        EXPECT_EQ(track, LastValue(messages, 0x90, 0x28));
+        EXPECT_EQ(send, LastValue(messages, 0x90, 0x29));
+        EXPECT_EQ(send, LastValue(messages, 0x90, 0x5b));
+        EXPECT_EQ(plugin, LastValue(messages, 0x90, 0x2b));
+        EXPECT_EQ(plugin, LastValue(messages, 0x90, 0x5c));
+        EXPECT_EQ(-1, LastValue(messages, 0x90, 0x2a)) << "pan is free for scripts";
+    }
+};
+
+TEST_F(PluginMode, FadersAndEncodersControlTheParametersOfTheFirstEffect)
+{
+    StartOneUnit();
+    AddEffects();
+    const int buttons[] = {0x2b, 0x5c};
+    for (int button : buttons)
+    {
+        SCOPED_TRACE(button);
+        Button(0, button);
+        EXPECT_EQ(4, GetMode(0));
+        Fader(0, 0, At(0.25));
+        Fader(0, 7, At(1.));
+        Encoder(0, 1, 1);
+        Encoder(0, 6, -2);
+        EXPECT_NEAR(0.25, Value(0, 0, 0), 1e-4);
+        EXPECT_EQ(1., Value(0, 0, 7));
+        EXPECT_NEAR(0.505, Value(0, 0, 1), 1e-9);
+        EXPECT_NEAR(0.49, Value(0, 0, 6), 1e-9);
+        EXPECT_EQ(0.5, Value(0, 1, 0)) << "the second effect";
+
+        Button(0, button);
+        EXPECT_EQ(1, GetMode(0));
+        Fader(0, 0, 0);
+        EXPECT_NEAR(0.25, Value(0, 0, 0), 1e-4);
+        EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "back to the tracks";
+        Track(0)->volume = 1.;
+        for (FakeParameter& parameter : Track(0)->effects[0].parameters)
+            parameter.value = 0.5;
+    }
+    for (int i = 0; i < 8; i++)
+    {
+        EXPECT_EQ(1., Track(i)->volume) << i;
+        EXPECT_EQ(0., Track(i)->pan) << i;
+    }
+}
+
+TEST_F(PluginMode, MasterFaderStaysTheMasterVolume)
+{
+    StartOneUnit();
+    AddEffects();
+    Button(0, 0x32); // flip, which has no effect in this mode
+    Button(0, PLUGIN);
+    Fader(0, 8, 0);
+    EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
+    EXPECT_EQ(0., fakeReaper.master.pan);
+    EXPECT_TRUE(units[0]->GetTouchState(GetMasterTrack(nullptr), 0));
+    EXPECT_FALSE(units[0]->GetTouchState(GetMasterTrack(nullptr), 1));
+    fakeReaper.now += 1.;
+    TakeOutput(0);
+    units[0]->SetSurfaceVolume(GetMasterTrack(nullptr), pow(10., 12. / 20.));
+    Wait(1.);
+    EXPECT_EQ(16383, LastFader(TakeOutput(0), 8));
+}
+
+TEST_F(PluginMode, LightsShowEveryModeOfOneUnit)
+{
+    StartOneUnit();
+    AddEffects();
+    const struct
+    {
+        int button;
+        int track;
+        int send;
+        int plugin;
+    } presses[] = {
+        {0x2b, 0, 0, 1},
+        {0x29, 0, 1, 0},
+        {0x5c, 0, 0, 1},
+        {0x28, 1, 0, 0},
+        {0x5b, 0, 1, 0},
+        {0x2b, 0, 0, 1},
+        {0x5c, 1, 0, 0}
+    };
+    for (int i = 0; i < 7; i++)
+    {
+        SCOPED_TRACE(i);
+        Button(0, presses[i].button);
+        ExpectModeLights(0, presses[i].track, presses[i].send, presses[i].plugin);
+    }
+}
+
+TEST_F(PluginMode, OnlyTheLastUnitChangesMode)
+{
+    Start({"0 9 0 0 0", "8 9 1 1 0", "16 9 2 2 0"});
+    AddEffects();
+    const struct
+    {
+        int button;
+        int mode; // of the last unit
+    } presses[] = {
+        {0x2b, 4},
+        {0x29, 2}, // sends and effects replace each other
+        {0x5c, 4},
+        {0x5c, 1}
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        SCOPED_TRACE(i);
+        Button(0, presses[i].button);
+        EXPECT_EQ(1, GetMode(0));
+        EXPECT_EQ(1, GetMode(1));
+        EXPECT_EQ(presses[i].mode, GetMode(2));
+        for (int unit = 0; unit < 3; unit++)
+            ExpectModeLights(unit, 1, presses[i].mode == 2, presses[i].mode == 4);
+    }
+
+    Button(0, PLUGIN);
+    Fader(0, 0, 0);
+    Fader(1, 0, 0);
+    Fader(2, 0, 0);
+    EXPECT_NEAR(0.001, Track(0)->volume, 1e-6);
+    EXPECT_NEAR(0.001, Track(8)->volume, 1e-6);
+    EXPECT_EQ(1., Track(16)->volume);
+    EXPECT_EQ(0., Value(0, 0, 0)) << "the first parameter, not the 17th";
+    Button(1, 0x18 + 1); // selects a track without effects
+    Fader(2, 1, 0);
+    EXPECT_EQ(0.5, Value(0, 0, 1));
+}
+
+TEST_F(PluginMode, ButtonsGoToThePagesOfTheParameters)
+{
+    StartPluginMode();
+    Button(0, 0x01);
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(0, 0, 8));
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x00));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x01));
+    EXPECT_EQ("P9     ", LastText(messages, 0));
+
+    const int rights[] = {0x2f, 0x55};
+    const int lefts[] = {0x2e, 0x54};
+    for (int i = 0; i < 2; i++)
+    {
+        SCOPED_TRACE(i);
+        Button(0, 0x01);
+        TakeOutput(0);
+        Button(0, rights[i]); // to the last page, which has four parameters
+        messages = TakeOutput(0);
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x02));
+        EXPECT_EQ("P17    ", GetStripText(0, 0, 0));
+        EXPECT_EQ("       ", GetStripText(0, 0, 4));
+        EXPECT_EQ("       ", GetStripText(0, 1, 4));
+        EXPECT_EQ(0, LastFader(messages, 4)) << "an unused strip";
+        Button(0, rights[i]);
+        Button(0, 0x07); // a page that the effect doesn't have
+        EXPECT_EQ("P17    ", GetStripText(0, 0, 0));
+        EXPECT_EQ(-1, LastValue(TakeOutput(0), 0x90, 0x07));
+
+        Button(0, lefts[i]);
+        EXPECT_EQ("P9     ", GetStripText(0, 0, 0));
+        Button(0, lefts[i]);
+        Button(0, lefts[i]);
+        EXPECT_EQ("P1     ", GetStripText(0, 0, 0));
+        EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x00));
+    }
+}
+
+TEST_F(PluginMode, BanksGoOnAfterTheEighthPageWithoutALight)
+{
+    StartPluginMode();
+    Button(0, 0x1a); // the effect with 200 parameters
+    Button(0, 0x07);
+    TakeOutput(0);
+    Button(0, 0x2f);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ("P65    ", LastText(messages, 0));
+    for (int button = 0; button < 8; button++)
+        EXPECT_GE(0, LastValue(messages, 0x90, button));
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x07));
+    Fader(0, 7, 0);
+    EXPECT_EQ(0., Value(0, 2, 71));
+    Button(0, 0x2e);
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x07));
+}
+
+TEST_F(PluginMode, TracksGetTheirPageLightBack)
+{
+    StartOneUnit(40);
+    AddEffects();
+    Button(0, 0x03);
+    Button(0, PLUGIN);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x03));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x00));
+    Button(0, 0x01);
+    Button(0, PLUGIN);
+    messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x01));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x03));
+    Fader(0, 0, 0);
+    EXPECT_NEAR(0.001, Track(24)->volume, 1e-6) << "the tracks are still on page 4";
+}
+
+TEST_F(PluginMode, UnitFollowsChangesInReaper)
+{
+    StartPluginMode();
+    Wait(1.);
+    EXPECT_EQ(std::vector<Bytes>(), TakeStripOutput()) << "nothing changed";
+
+    Parameter(0, 0, 1)->value = 1.;
+    Wait(0.04);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(11, LastValue(messages, 0xb0, 0x31));
+    EXPECT_EQ(0, CountFaderMoves(messages, 1)) << "the motor waits";
+    Wait(0.41);
+    messages = TakeOutput(0);
+    EXPECT_EQ(1, CountFaderMoves(messages, 1));
+    EXPECT_EQ(16383, LastFader(messages, 1));
+    EXPECT_EQ("1.00   ", GetStripText(0, 1, 1));
+    EXPECT_EQ(0, CountFaderMoves(messages, 0)) << "only what changed";
+}
+
+TEST_F(PluginMode, ButtonsOnTheUnitMoveTheMotorsAtOnce)
+{
+    StartOneUnit();
+    AddEffects();
+    Parameter(0, 0, 0)->value = 0.25;
+    Parameter(0, 0, 8)->value = 0.75;
+    Parameter(0, 1, 0)->value = 1.;
+    Button(0, PLUGIN);
+    Run();
+    EXPECT_EQ(At(0.25), LastFader(TakeOutput(0), 0));
+    Button(0, 0x01);
+    EXPECT_EQ(At(0.75), LastFader(TakeOutput(0), 0));
+    Button(0, 0x19);
+    EXPECT_EQ(16383, LastFader(TakeOutput(0), 0));
+    Button(0, PLUGIN);
+    EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 0));
+}
+
+TEST_F(PluginMode, TracksDoNotReachTheStrips)
+{
+    StartPluginMode();
+    MediaTrack* track = GetFakeTrack(1);
+    units[0]->SetSurfaceVolume(track, 0.5);
+    units[0]->SetSurfacePan(track, 0.5);
+    units[0]->SetSurfaceMute(track, true);
+    units[0]->SetSurfaceSolo(track, true);
+    units[0]->SetSurfaceSelected(track, true);
+    units[0]->SetTrackTitle(track, "Vocals");
+    Track(1)->peak = 1.;
+    Wait(1.);
+    EXPECT_EQ(std::vector<Bytes>(), TakeStripOutput());
+    EXPECT_EQ("P2     ", GetStripText(0, 0, 1));
+    Fader(0, 1, 0);
+    EXPECT_FALSE(units[0]->GetTouchState(track, 0));
+}
+
+TEST_F(PluginMode, EncodersMoveSteppedParametersByOneStep)
+{
+    StartPluginMode();
+    // As ReaMCULive sees Volume/Pan Smoother, and switches of FabFilter Pro-Q 4
+    // and JSFX: the steps are in the units of the plug-in.
+    *Parameter(0, 0, 0) = MakeStepped("Pan Law", -6., 6., 0., 0.5);
+    *Parameter(0, 0, 1) = MakeStepped("Used", 0., 1., 0.5, 1.);
+    *Parameter(0, 0, 2) = MakeStepped("Shape", 0., 1., 0.5, 1. / 9.);
+    *Parameter(0, 0, 3) = MakeStepped("Volume", -60., 12., 0., 0.1); // finer than a small step
+    Encoder(0, 0, 1);
+    EXPECT_NEAR(0.5, Parameter(0, 0, 0)->value, 1e-9);
+    Encoder(0, 0, -3);
+    EXPECT_NEAR(-1., Parameter(0, 0, 0)->value, 1e-9);
+    Encoder(0, 1, 1);
+    EXPECT_EQ(1., Parameter(0, 0, 1)->value);
+    Encoder(0, 1, 1);
+    EXPECT_EQ(1., Parameter(0, 0, 1)->value) << "the end";
+    Encoder(0, 1, -1);
+    EXPECT_EQ(0., Parameter(0, 0, 1)->value);
+    Encoder(0, 2, 2);
+    EXPECT_NEAR(2. / 9., Parameter(0, 0, 2)->value, 1e-9);
+    Encoder(0, 3, 1);
+    EXPECT_NEAR(0.12, Parameter(0, 0, 3)->value, 1e-9);
+}
+
+TEST_F(PluginMode, EncodersReachBothSidesOfASwitchWithoutReportedSteps)
+{
+    StartPluginMode();
+    *Parameter(0, 0, 0) = MakeSwitch("Bypass");
+    for (int i = 0; i < 10; i++)
+        Encoder(0, 0, 9);
+    EXPECT_EQ(0., Value(0, 0, 0));
+    Encoder(0, 0, 12);
+    EXPECT_EQ(1., Value(0, 0, 0));
+    Parameter(0, 0, 0)->value = 0.; // changed in REAPER
+    Encoder(0, 0, 20);
+    EXPECT_EQ(0., Value(0, 0, 0)) << "starts from the new value";
+}
+
+TEST_F(PluginMode, MotorsGoToTheValueThatAPluginRoundsTo)
+{
+    StartPluginMode();
+    *Parameter(0, 0, 0) = MakeSwitch("Bypass");
+    for (int i = 1; i <= 7; i++)
+    {
+        fakeReaper.now -= 0.9; // ten times a second, as by hand
+        Fader(0, 0, At(i / 10.));
+        EXPECT_EQ(At(i / 10.), LastFader(TakeOutput(0), 0)) << "does not pull against the hand";
+    }
+    EXPECT_EQ(1., Value(0, 0, 0));
+    Wait(0.3);
+    Wait(0.5);
+    EXPECT_EQ(16383, LastFader(TakeOutput(0), 0));
+}
+
+TEST_F(PluginMode, WithoutADelayMotorsDoNotPullAgainstAHand)
+{
+    StartPluginMode("0 9 0 0 0 0");
+    *Parameter(0, 0, 0) = MakeSwitch("Bypass");
+    Fader(0, 0, At(0.3));
+    fakeReaper.now += 0.04;
+    Run();
+    EXPECT_EQ(At(0.3), LastFader(TakeOutput(0), 0));
+    Wait(0.3);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
+
+    Button(0, 0x69, PRESS);
+    *Parameter(0, 0, 1) = MakeSwitch("Delta");
+    Fader(0, 1, At(0.3));
+    Wait(5.);
+    EXPECT_EQ(At(0.3), LastFader(TakeOutput(0), 1));
+    Button(0, 0x69, RELEASE);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 1));
+}
+
+TEST_F(PluginMode, TouchModeIgnoresAndRestoresUntouchedFaders)
+{
+    StartPluginMode("0 9 0 0 1");
+    Fader(0, 0, 0);
+    EXPECT_EQ(0.5, Value(0, 0, 0));
+    TakeOutput(0);
+    Wait(1.);
+    Wait(0.1);
+    EXPECT_EQ(8192, LastFader(TakeOutput(0), 0));
+}
+
+TEST_F(PluginMode, UnusedFadersGoBackDown)
+{
+    StartPluginMode();
+    Button(0, 0x19); // the effect with three parameters
+    Wait(1.);
+    TakeOutput(0);
+    Fader(0, 5, 8000);
+    Wait(1.);
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 5));
+}
+
+TEST_F(PluginMode, WithoutMotorsAFaderHasToReachTheParameter)
+{
+    StartPluginMode(NO_MOTORS);
+    EXPECT_EQ("0.50 ?", GetFaderText(0, 0));
+    Fader(0, 0, At(0.2));
+    Fader(0, 0, At(0.3));
+    EXPECT_EQ(0.5, Value(0, 0, 0));
+    EXPECT_EQ("0.50 ^", GetFaderText(0, 0));
+    Fader(0, 0, At(0.6));
+    EXPECT_NEAR(0.6, Value(0, 0, 0), 1e-4);
+    EXPECT_EQ("0.60", GetFaderText(0, 0));
+
+    Button(0, 0x01);
+    Fader(0, 0, At(0.7));
+    EXPECT_EQ(0.5, Value(0, 0, 8)) << "another page";
+    EXPECT_EQ("0.50 v", GetFaderText(0, 0));
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(4, CountAllFaderMoves(messages)) << "only the user's own moves";
+}
+
+TEST_F(PluginMode, WithoutMotorsAFaderKeepsASwitchThatItMoves)
+{
+    StartPluginMode(NO_MOTORS);
+    *Parameter(0, 0, 0) = MakeSwitch("Bypass");
+    for (int i = 0; i <= 6; i++)
+        Fader(0, 0, At(i / 10.));
+    EXPECT_EQ(1., Value(0, 0, 0)) << "the value stayed at 0 until the middle";
+    EXPECT_EQ("1.00", GetFaderText(0, 0));
+
+    Parameter(0, 0, 0)->value = 0.; // changed in REAPER
+    EXPECT_EQ("0.00 v", GetFaderText(0, 0));
+    Fader(0, 0, At(0.7));
+    EXPECT_EQ(0., Value(0, 0, 0));
+    Fader(0, 0, 0);
+
+    // the same position and value on another effect
+    Fader(0, 0, At(0.3));
+    *Parameter(0, 1, 0) = MakeSwitch("Bypass");
+    Button(0, 0x19);
+    Fader(0, 0, At(0.6));
+    EXPECT_EQ(0., Value(0, 1, 0));
+}
+
+TEST_F(PluginMode, SelectAndEncoderButtonsChooseTheEffect)
+{
+    StartPluginMode();
+    const int selects[] = {0x18, 0x20}; // also pushing a V-Pot
+    for (int select : selects)
+    {
+        SCOPED_TRACE(select);
+        Button(0, 0x18);
+        Button(0, 0x01); // page 2
+        TakeOutput(0);
+        Button(0, select + 2);
+        std::vector<Bytes> messages = TakeOutput(0);
+        EXPECT_EQ(0, LastValue(messages, 0x90, 0x18));
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x1a));
+        EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x00)) << "its first page";
+        Fader(0, 0, 0);
+        EXPECT_EQ(0., Value(0, 2, 0));
+        Parameter(0, 2, 0)->value = 0.5;
+
+        Button(0, 0x01);
+        Button(0, select + 2); // already shown
+        EXPECT_EQ("P9     ", GetStripText(0, 0, 0)) << "the page stays";
+        Button(0, select + 5); // there is no such effect
+        EXPECT_EQ("P9     ", GetStripText(0, 0, 0));
+    }
+    EXPECT_TRUE(Track(0)->isSelected);
+    EXPECT_FALSE(Track(2)->isSelected);
+}
+
+TEST_F(PluginMode, MuteTurnsAnEffectOffAndLightsItsButton)
+{
+    StartPluginMode();
+    Button(0, 0x11);
+    EXPECT_FALSE(Track(0)->effects[1].isEnabled);
+    EXPECT_TRUE(Track(0)->effects[0].isEnabled);
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x11));
+    Button(0, 0x11);
+    EXPECT_TRUE(Track(0)->effects[1].isEnabled);
+    EXPECT_EQ(0, LastValue(TakeOutput(0), 0x90, 0x11));
+
+    Track(0)->effects[2].isEnabled = false; // in REAPER
+    Wait(0.04);
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x12));
+    Button(0, 0x15); // there is no such effect
+    for (int i = 0; i < 8; i++)
+        EXPECT_FALSE(Track(i)->isMuted);
+}
+
+TEST_F(PluginMode, ChannelButtonsSelectTheNextOrPreviousTrack)
+{
+    StartPluginMode();
+    Track(1)->effects = {MakeEffect(8)};
+    Button(0, 0x01);
+    Button(0, 0x31);
+    EXPECT_FALSE(Track(0)->isSelected);
+    EXPECT_TRUE(Track(1)->isSelected);
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(1, 0, 0)) << "its first effect and page";
+    Button(0, 0x30);
+    EXPECT_TRUE(Track(0)->isSelected);
+    Button(0, 0x30);
+    EXPECT_TRUE(Track(0)->isSelected) << "the first track";
+
+    Track(0)->isSelected = false;
+    Track(19)->isSelected = true;
+    Button(0, 0x31);
+    EXPECT_TRUE(Track(19)->isSelected) << "the last track";
+    Track(19)->isSelected = false;
+    Button(0, 0x30);
+    EXPECT_EQ(nullptr, GetSelectedTrack(nullptr, 0));
+    Button(0, 0x31);
+    EXPECT_TRUE(Track(0)->isSelected) << "nothing was selected";
+}
+
+TEST_F(PluginMode, SoloAndFlipDoNothing)
+{
+    StartPluginMode();
+    Button(0, 0x08);
+    Button(0, 0x32);
+    Button(0, 0x5d);
+    Button(0, 0x32);
+    EXPECT_FALSE(Track(0)->isSoloed);
+    EXPECT_FALSE(IsFlipped(0));
+    Wait(1.);
+    EXPECT_EQ(std::vector<Bytes>(), TakeStripOutput());
+    Button(0, PLUGIN);
+    EXPECT_FALSE(IsFlipped(0));
+}
+
+TEST_F(PluginMode, FlipComesBackWithTheTracks)
+{
+    StartOneUnit();
+    AddEffects();
+    Button(0, 0x32);
+    Button(0, PLUGIN);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x32));
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x5d));
+    EXPECT_FALSE(IsFlipped(0));
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(0, 0, 0));
+    TakeOutput(0);
+    Button(0, PLUGIN);
+    messages = TakeOutput(0);
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x32));
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x5d));
+    EXPECT_TRUE(IsFlipped(0));
+    Fader(0, 0, 0);
+    EXPECT_EQ(1., Track(0)->pan);
+}
+
+TEST_F(PluginMode, WithoutATrackOrAnEffectTheUnitIsBlank)
+{
+    StartOneUnit(4);
+    Button(0, PLUGIN); // no track is selected
+    for (int i = 0; i < 2; i++)
+    {
+        SCOPED_TRACE(i);
+        Wait(1.);
+        std::vector<Bytes> messages = TakeOutput(0);
+        if (i == 0)
+            for (int strip = 0; strip < 8; strip++)
+            {
+                EXPECT_EQ(0, LastFader(messages, strip));
+                EXPECT_EQ(0, LastValue(messages, 0x90, 0x08 + strip));
+                EXPECT_EQ(0, LastValue(messages, 0x90, 0x10 + strip));
+                EXPECT_EQ(0, LastValue(messages, 0x90, 0x18 + strip));
+            }
+        EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+        EXPECT_EQ("", GetFaderText(0, 0));
+        Fader(0, 0, 0);
+        Encoder(0, 0, 1);
+        const int buttons[] = {0x01, 0x08, 0x10, 0x18, 0x20, 0x2e, 0x2f};
+        for (int button : buttons)
+            Button(0, button);
+        EXPECT_EQ(1., Track(0)->volume);
+        EXPECT_EQ(0., Track(0)->pan);
+        EXPECT_FALSE(Track(0)->isMuted);
+        EXPECT_FALSE(Track(0)->isSoloed);
+        Track(1)->isSelected = true; // has no effects
+    }
+    Track(1)->effects = {MakeEffect(8)};
+    Wait(1.);
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0)) << "an effect that is added is shown";
+}
+
+TEST_F(PluginMode, EffectIsFollowedWhenItMovesInTheChain)
+{
+    StartPluginMode();
+    Button(0, 0x19);
+    TakeOutput(0);
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    std::swap(effects[1], effects[2]);
+    Fader(0, 0, 0); // before the unit has seen the change
+    EXPECT_EQ(0., Value(0, 2, 0));
+    EXPECT_EQ(0.5, Value(0, 1, 0));
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x19));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x1a));
+    effects.insert(effects.begin(), MakeEffect(8));
+    Fader(0, 1, 0);
+    EXPECT_EQ(0., Value(0, 3, 1));
+}
+
+TEST_F(PluginMode, FirstEffectIsShownWhenTheShownOneIsRemoved)
+{
+    StartPluginMode();
+    Button(0, 0x1a);
+    Button(0, 0x05);
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    effects.pop_back();
+    EXPECT_EQ("", GetFaderText(0, 0)) << "before the next Run()";
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(0, 0, 0));
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x00));
+
+    effects[0] = MakeEffect(8); // replaced
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(0, 0, 0));
+    effects.clear();
+    Wait(1.);
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+}
+
+TEST_F(PluginMode, OfflineEffectsAreBlankAndUntouched)
+{
+    StartPluginMode();
+    Button(0, 0x01);
+    FakeEffect* effect = &Track(0)->effects[0];
+    effect->isOffline = true;
+    Wait(1.);
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+    Fader(0, 0, 16383);
+    Encoder(0, 0, 63);
+    EXPECT_TRUE(effect->isEnabled);
+    effect->isOffline = false;
+    Wait(1.);
+    EXPECT_EQ("P9     ", GetStripText(0, 0, 0)) << "the page is still there";
+}
+
+TEST_F(PluginMode, DeletedTrackIsNotUsed)
+{
+    StartPluginMode();
+    Button(0, 0x68, PRESS);
+    Fader(0, 0, 1000);
+    fakeReaper.tracks.erase(fakeReaper.tracks.begin());
+    EXPECT_EQ("", GetFaderText(0, 0)) << "before the next Run()";
+    Encoder(0, 0, 1);
+    Button(0, 0x68, RELEASE);
+    Wait(1.);
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+}
+
+TEST_F(PluginMode, EffectsOnTheMasterTrack)
+{
+    StartPluginMode();
+    fakeReaper.master.effects = {MakeEffect(8)};
+    fakeReaper.master.isSelected = true; // together with track 1
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., GetNormalized(fakeReaper.master.effects[0].parameters[0]));
+    EXPECT_EQ(0.5, Value(0, 0, 0));
+    Button(0, 0x30);
+    EXPECT_TRUE(fakeReaper.master.isSelected) << "there is nothing before it";
+    Button(0, 0x31);
+    EXPECT_FALSE(fakeReaper.master.isSelected);
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(0, 0, 0));
+}
+
+TEST_F(PluginMode, ReaperHearsWhenAParameterIsReleased)
+{
+    // REAPER keeps the value until then, also against automation.
+    StartPluginMode();
+    Fader(0, 0, 0); // without a touch sensor
+    Wait(2.9);
+    EXPECT_TRUE(Parameter(0, 0, 0)->isHeld);
+    Wait(0.2);
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+
+    Encoder(0, 1, 1);
+    Wait(2.);
+    Encoder(0, 1, 1);
+    Wait(2.9);
+    EXPECT_TRUE(Parameter(0, 0, 1)->isHeld);
+    Wait(0.2);
+    EXPECT_FALSE(Parameter(0, 0, 1)->isHeld);
+
+    Button(0, 0x6a, PRESS);
+    EXPECT_FALSE(Parameter(0, 0, 2)->isHeld) << "not moved yet";
+    Fader(0, 2, 0);
+    Wait(60.);
+    EXPECT_TRUE(Parameter(0, 0, 2)->isHeld) << "a finger is still on the fader";
+    Button(0, 0x6a, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 2)->isHeld);
+}
+
+TEST_F(PluginMode, NoParameterStaysHeldWhenTheStripsChange)
+{
+    StartPluginMode();
+    Button(0, 0x68, PRESS);
+    const int buttons[] = {0x19, PLUGIN, 0x31}; // another effect, mode and track
+    for (int button : buttons)
+    {
+        SCOPED_TRACE(button);
+        Fader(0, 0, 0);
+        Encoder(0, 1, 1);
+        ASSERT_TRUE(Parameter(0, 0, 0)->isHeld);
+        ASSERT_TRUE(Parameter(0, 0, 1)->isHeld);
+        Button(0, button);
+        EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+        EXPECT_FALSE(Parameter(0, 0, 1)->isHeld);
+        if (button == PLUGIN)
+            Button(0, PLUGIN);
+        Button(0, 0x18);
+    }
+
+    Button(0, 0x30);
+    Fader(0, 0, 0);
+    api.setDefault(0, false);
+    Run();
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+    api.setDefault(0, true);
+    Run();
+
+    Fader(0, 0, 0);
+    Button(0, 0x01);
+    Fader(0, 0, 0); // the same fader moves a parameter of another page
+    EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+    EXPECT_TRUE(Parameter(0, 0, 8)->isHeld);
+}
+
+TEST_F(PluginMode, WindowOfTheEffectOpensWithTheSetting)
+{
+    StartPluginMode("0 9 0 0 16");
+    EXPECT_STREQ("0 9 0 0 16 400", units[0]->GetConfigString());
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    EXPECT_TRUE(effects[0].window);
+    Button(0, 0x19);
+    EXPECT_FALSE(effects[0].window);
+    EXPECT_TRUE(effects[1].window);
+    std::swap(effects[1], effects[2]);
+    Track(1)->effects = {MakeEffect(8)};
+    Button(0, 0x31);
+    EXPECT_FALSE(effects[2].window);
+    EXPECT_TRUE(Track(1)->effects[0].window);
+    Button(0, PLUGIN);
+    Run();
+    EXPECT_FALSE(Track(1)->effects[0].window);
+    Wait(1.);
+    EXPECT_FALSE(Track(1)->effects[0].window);
+}
+
+TEST_F(PluginMode, WindowsThatTheUserOpenedStayOpen)
+{
+    Start({"0 9 0 0 16"});
+    AddEffects();
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    effects[0].window = (HWND)(uintptr_t)100;
+    effects[1].isInOpenChain = true;
+    Button(0, PLUGIN);
+    Button(0, 0x19);
+    EXPECT_TRUE(effects[0].window);
+    EXPECT_FALSE(effects[1].window) << "its window is the open chain";
+    Button(0, 0x1a);
+    EXPECT_TRUE(effects[2].window);
+    effects[2].window = nullptr; // the user closes it, and opens it again
+    Wait(1.);
+    EXPECT_FALSE(effects[2].window) << "stays closed";
+    effects[2].window = (HWND)(uintptr_t)101;
+    Button(0, PLUGIN);
+    Run();
+    EXPECT_TRUE(effects[0].window);
+    EXPECT_TRUE(effects[2].window);
+    EXPECT_TRUE(effects[1].isInOpenChain);
+}
+
+TEST_F(PluginMode, WithoutTheSettingNoWindowOpensOrCloses)
+{
+    StartPluginMode();
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    effects[0].window = (HWND)(uintptr_t)100;
+    Button(0, 0x19);
+    Button(0, PLUGIN);
+    Run();
+    EXPECT_EQ(0, fakeReaper.windowCount);
+    EXPECT_TRUE(effects[0].window);
+}
+
+TEST_F(PluginMode, DisplayShowsTheNamesAndValues)
+{
+    StartWithoutOutput();
+    AddEffects();
+    // Page 1 of FabFilter Pro-Q 4, whose names all start with the same words
+    const char* names[] = {"Used", "Enabled", "Frequency", "Gain", "Q", "Shape", "Slope", "Stereo Placement"};
+    for (int i = 0; i < 8; i++)
+        Parameter(0, 0, i)->name = std::string("Band 1 ") + names[i];
+    Parameter(0, 0, 2)->value = 1000.;
+    Parameter(0, 0, 2)->maximum = 20000.;
+    Parameter(0, 0, 2)->unit = " Hz";
+    Parameter(0, 0, 3)->unit = " \xc2\xb0";
+    Button(0, PLUGIN);
+    Run();
+    EXPECT_EQ("Used   Enable Freque Gain   Q      Shape  Slope  Stereo ", GetDisplay(0).substr(0, 56));
+    EXPECT_EQ("0.50   0.50   1000.0 0.50 ? ", GetDisplay(0).substr(56, 28));
+    EXPECT_EQ("1000.0", GetFaderText(0, 2));
+
+    Parameter(0, 0, 0)->name = "Band 2";
+    Wait(0.3);
+    EXPECT_EQ("2      1 Enab ", GetDisplay(0).substr(0, 14)) << "every name keeps a word";
+    for (int i = 0; i < 8; i++)
+        Parameter(0, 0, i)->name = "Mix " + std::to_string(i + 1);
+    Wait(0.3);
+    EXPECT_EQ("Mix 1  Mix 2  ", GetDisplay(0).substr(0, 14)) << "short names stay whole";
+    api.setDisplay(0, 0, "Hello", 7);
+    Wait(0.3);
+    EXPECT_EQ("Hello  ", GetStripText(0, 0, 0)) << "a script's text stays until the name changes";
+}
+
+TEST_F(PluginMode, LongValuesWithAMarkAreNotMisleading)
+{
+    StartPluginMode(NO_MOTORS);
+    FakeParameter* parameter = Parameter(0, 0, 0);
+    parameter->minimum = -1e6;
+    parameter->maximum = 1e6;
+    const struct
+    {
+        double value;
+        const char* text;
+    } cases[] = {
+        {  78.83,  "78.83?"},
+        {1000.04, "1000 ?"},
+        {  10671, "10671?"},
+        { 123456, "123456?"}
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        parameter->value = cases[i].value;
+        EXPECT_EQ(cases[i].text, GetFaderText(0, 0));
+    }
+}
+
+TEST_F(PluginMode, DisabledDefaultsLeaveTheEffectAlone)
+{
+    StartPluginMode("0 9 0 0 16");
+    api.setDefault(0, false);
+    Wait(1.);
+    TakeOutput(0);
+    EXPECT_EQ(0, GetMode(0));
+    EXPECT_FALSE(Track(0)->effects[0].window) << "a script has the unit now";
+    Fader(0, 0, 100);
+    Encoder(0, 1, 1);
+    const int buttons[] = {0x01, 0x10, 0x19, 0x31, PLUGIN};
+    for (int button : buttons)
+        Button(0, button);
+    EXPECT_EQ(0.5, Value(0, 0, 0));
+    EXPECT_EQ(0.5, Value(0, 0, 1));
+    EXPECT_TRUE(Track(0)->effects[0].isEnabled);
+    EXPECT_TRUE(Track(0)->isSelected);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(1u, messages.size()) << "the user's own move";
+
+    api.setDisplay(0, 0, "Hello", 112);
+    api.setButtonValue(0, 0x18, 0);
+    TakeOutput(0);
+    api.setDefault(0, true);
+    Run();
+    Wait(1.);
+    messages = TakeOutput(0);
+    EXPECT_EQ(4, GetMode(0));
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0));
+    EXPECT_EQ("0.50   ", GetStripText(0, 1, 0));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x18));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x00));
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x2b));
+}
+
+TEST_F(PluginMode, ScriptsCanReplaceEveryButton)
+{
+    StartPluginMode();
+    const int buttons[] = {0x00, 0x08, 0x10, 0x18, 0x20, 0x2b, 0x2e, 0x31, 0x32, 0x54, 0x5c, 0x5d};
+    for (int button : buttons)
+    {
+        SCOPED_TRACE(button);
+        api.map(0, button, 40340, false);
+        Button(0, button);
+        EXPECT_EQ(std::vector<int>{40340}, fakeReaper.commands);
+        api.map(0, button, 0, false);
+        api.setButtonPassthrough(0, button, true);
+        Button(0, button);
+        EXPECT_EQ(
+            (std::vector<Bytes>{
+                {0xbf, (unsigned char)button, 0}
+        }),
+            fakeReaper.actionEvents
+        );
+        fakeReaper.commands.clear();
+        fakeReaper.actionEvents.clear();
+    }
+    EXPECT_EQ(4, GetMode(0));
+    EXPECT_TRUE(Track(0)->effects[0].isEnabled);
+    EXPECT_TRUE(Track(0)->isSelected);
+
+    api.map(0, 0x40, 0x11, true); // a button acts as Mute 2
+    Button(0, 0x40);
+    EXPECT_FALSE(Track(0)->effects[1].isEnabled);
+}
+
+TEST_F(PluginMode, ResetUnitsShowTheEffectAgain)
+{
+    StartPluginMode();
+    Track(0)->effects[1].isEnabled = false;
+    Button(0, 0x01);
+    TakeOutput(0);
+    Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7});
+    Wait(0.04);
+    Wait(1.);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ("P9     ", LastText(messages, 0));
+    EXPECT_EQ("0.50   ", LastText(messages, 56));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x18));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x11));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x01)) << "the page";
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x2b));
+    EXPECT_EQ(6, LastValue(messages, 0xb0, 0x30));
+    EXPECT_EQ(8192, LastFader(messages, 0));
 }

@@ -62,6 +62,7 @@
 // Old configurations can also have 2 and 4 set, which mean nothing now.
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
 #define CONFIG_FLAG_MOTORS_OFF       8
+#define CONFIG_FLAG_EFFECT_WINDOW    16
 
 #define DOUBLE_CLICK_SECONDS         0.250
 #define FAKE_TOUCH_SECONDS           3.0
@@ -73,11 +74,16 @@
 // to stop moving fader and then reset it to it's orginal position
 #define FADER_REPOS_SECONDS 0.250
 
-// What the faders control. The bits of a mode mask are 1 << (mode - 1).
+// One step of a V-Pot, as a part of the range of a parameter
+#define PARAMETER_STEP 0.005
+
+// What the faders control. The bits of a mode mask are 1 << (mode - 1), and the
+// buttons are 0x28 + mode - 1. Pan (3) has no mode.
 enum
 {
     MODE_TRACK = 1,
-    MODE_SENDS = 2
+    MODE_SENDS = 2,
+    MODE_PLUGIN = 4
 };
 
 enum
@@ -93,7 +99,8 @@ enum
     TARGET_VOLUME,
     TARGET_PAN,
     TARGET_SEND_VOLUME,
-    TARGET_SEND_PAN
+    TARGET_SEND_PAN,
+    TARGET_PARAMETER
 };
 
 struct Target
@@ -101,6 +108,19 @@ struct Target
     int type;
     MediaTrack* track;
     int send; // counted as the control surface functions do
+    int effect;
+    int parameter;
+};
+
+// The last change of a parameter with one fader or V-Pot. The values are
+// normalized. Switches and stepped parameters don't keep the value they get, so
+// both are here: a fader or V-Pot goes on from the value it wanted.
+struct ParameterMove
+{
+    int parameter;
+    double wanted;
+    double result;
+    bool isHeld; // until TrackFX_EndParamEdit()
 };
 
 namespace ReaMCULive
@@ -205,6 +225,11 @@ static int panToInt14(double pan)
     return (int)(std::clamp(d, 0.0, FADER_MAX) + 0.5);
 }
 
+static int normalizedToInt14(double value)
+{
+    return (int)(std::clamp(value, 0.0, 1.0) * FADER_MAX + 0.5);
+}
+
 static unsigned char volToChar(double vol)
 {
     double d = DB2SLIDER(VAL2DB(vol)) * 127.0 / 1000.0;
@@ -255,12 +280,16 @@ static void FormatPan(double pan, char text[VALUE_TEXT_SIZE])
         snprintf(text, VALUE_TEXT_SIZE, "%d%c", percent, pan < 0 ? 'L' : 'R');
 }
 
-// Fits in a strip with room before the next one: 0.0 ^, -12.3^ or -120 ^
+// Fits in a strip: 0.0 ^, -12.3^, -120 ^ or 123456^
 static void AddPickupMark(char text[VALUE_TEXT_SIZE], char mark)
 {
     int length = (int)strlen(text);
-    if (length >= STRIP_TEXT_SIZE - 1)
-        length -= 2; // the decimal
+    if (length >= STRIP_TEXT_SIZE - 1 && strchr(text, '.'))
+    {
+        length = STRIP_TEXT_SIZE - 2;
+        if (text[length - 1] == '.')
+            length--;
+    }
     if (length < STRIP_TEXT_SIZE - 2)
         text[length++] = ' ';
     text[length++] = mark;
@@ -295,6 +324,35 @@ static double GetSendValue(MediaTrack* src, const char* name, double missing)
     return idx < 0 ? missing : GetTrackSendInfo_Value(src, 0, idx, name);
 }
 
+// An effect that is offline has only a name: REAPER still counts its bypass, wet
+// and delta, but gives no values.
+static int GetParameterCount(MediaTrack* track, int effect)
+{
+    return TrackFX_GetOffline(track, effect) ? 0 : TrackFX_GetNumParams(track, effect);
+}
+
+// Returns the size of the words that all names start with, such as "Band 1 ",
+// or 0 when all names fit in a strip.
+static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE], int count)
+{
+    bool areAllShort = true;
+    for (int i = 0; i < count; i++)
+        areAllShort = areAllShort && strlen(names[i]) < STRIP_TEXT_SIZE;
+    if (count < 2 || areAllShort)
+        return 0;
+
+    int size = 0;
+    for (int i = 0; names[0][i]; i++)
+    {
+        for (int k = 1; k < count; k++)
+            if (names[k][i] != names[0][i])
+                return size;
+        if (names[0][i] == ' ')
+            size = i + 1;
+    }
+    return size;
+}
+
 // Gets the value as REAPER shows it, with automation. Returns false when there
 // is none.
 static bool GetTargetValue(const Target* target, double* value)
@@ -315,11 +373,14 @@ static bool GetTargetValue(const Target* target, double* value)
             return false;
         *value = target->type == TARGET_SEND_PAN ? pan : volume;
         return true;
+    case TARGET_PARAMETER:
+        *value = TrackFX_GetParamNormalized(target->track, target->effect, target->parameter);
+        return *value >= 0;
     }
     return false;
 }
 
-// A relative volume is in dB.
+// Changes a volume or pan. A relative volume is in dB.
 static void SetTargetValue(const Target* target, double value, bool isRelative)
 {
     MediaTrack* track = target->track;
@@ -344,7 +405,7 @@ static void SetTargetValue(const Target* target, double value, bool isRelative)
 static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
 {
     double value = 0;
-    text[0] = 0;
+    memset(text, 0, VALUE_TEXT_SIZE);
     if (!GetTargetValue(target, &value))
         return;
     switch (target->type)
@@ -357,6 +418,15 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
     case TARGET_SEND_PAN:
         FormatPan(value, text);
         break;
+    case TARGET_PARAMETER:
+    {
+        char formatted[TEXT_SIZE] = "";
+        TrackFX_GetFormattedParamValue(target->track, target->effect, target->parameter, formatted, TEXT_SIZE);
+        int length = CopyDisplayText(text, formatted, STRIP_TEXT_SIZE - 1);
+        while (length > 0 && (text[length - 1] == ' ' || text[length - 1] == '.'))
+            text[--length] = 0;
+        break;
+    }
     }
 }
 
@@ -371,6 +441,8 @@ static int GetTargetPos(const Target* target)
     case TARGET_PAN:
     case TARGET_SEND_PAN:
         return panToInt14(value);
+    case TARGET_PARAMETER:
+        return normalizedToInt14(value);
     }
     return volToInt14(value);
 }
@@ -400,7 +472,7 @@ static double StepsToTargetChange(int type, int steps)
 
 static int GetLowestMode(int modemask)
 {
-    for (int mode = MODE_TRACK; mode <= MODE_SENDS; mode++)
+    for (int mode = MODE_TRACK; mode <= MODE_PLUGIN; mode++)
         if (modemask & 1 << (mode - 1))
             return mode;
     return MODE_TRACK;
@@ -445,8 +517,17 @@ public:
     int m_page = -1; // lit page button
     int m_mode = MODE_TRACK;
     int m_modemask = 1 << (MODE_TRACK - 1);
-    bool m_flipmode = false;
+    bool m_flipmode = false; // kept, but without effect, in plug-in mode
     bool m_is_split = false;
+
+    // The effect that plug-in mode shows. Its GUID finds it again when the effects
+    // change their order.
+    MediaTrack* m_effect_track = nullptr; // null when no effect is shown
+    GUID m_effect_guid = {};
+    HWND m_effect_window = nullptr; // null when it was not opened here
+    int m_parameter_page = 0;
+    ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
+    signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
 
     int m_fader_pos[FADER_COUNT] = {};
     int m_known_pos[FADER_COUNT]; // where each fader is, touched or not, or -1
@@ -466,7 +547,7 @@ public:
     double m_frameupd_lastrun = 0;
 
     char m_display[DISPLAY_SIZE] = {};                     // the text, also without a display
-    char m_value_texts[STRIP_COUNT][VALUE_TEXT_SIZE] = {}; // as last written
+    char m_strip_texts[2][STRIP_COUNT][STRIP_TEXT_SIZE] = {}; // as last written, by row
     double m_value_display_lastrun = 0;
     bool m_is_value_display_stale = true; // write all values, changed or not
 
@@ -478,14 +559,36 @@ public:
         return m_offset + 1 + (m_is_split ? g_split_bank_offset : g_allmcus_bank_offset);
     }
 
+    bool IsFlipped() const
+    {
+        return m_flipmode && m_mode != MODE_PLUGIN;
+    }
+
     // Returns 0 to 7, MASTER_FADER, or -1 when the track is not on this unit.
     int GetStripIndex(MediaTrack* track) const
     {
         int id = CSurf_TrackToID(track, true);
         if (id == 0)
             return MASTER_FADER < m_size ? MASTER_FADER : -1;
+        if (m_mode == MODE_PLUGIN)
+            return -1;
         id -= GetBankOffset();
         return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
+    }
+
+    // Returns -1 when the effect that was shown is gone.
+    int GetEffectIndex() const
+    {
+        if (!m_effect_track || !ValidatePtr2(0, m_effect_track, "MediaTrack*"))
+            return -1;
+        int count = TrackFX_GetCount(m_effect_track);
+        for (int i = 0; i < count; i++)
+        {
+            const GUID* guid = TrackFX_GetFXGUID(m_effect_track, i);
+            if (guid && !memcmp(guid, &m_effect_guid, sizeof(GUID)))
+                return i;
+        }
+        return -1;
     }
 
     // The one place that decides what a fader or V-Pot controls. The master fader is
@@ -493,8 +596,18 @@ public:
     Target GetTarget(int control, int strip) const
     {
         bool isMaster = strip == MASTER_FADER;
-        bool isPan = (control == CONTROL_FADER) == m_flipmode;
+        bool isPan = (control == CONTROL_FADER) == IsFlipped();
         Target target = {};
+        if (m_mode == MODE_PLUGIN && !isMaster)
+        {
+            target.effect = GetEffectIndex();
+            target.parameter = m_parameter_page * STRIP_COUNT + strip;
+            if (target.effect < 0 || target.parameter >= GetParameterCount(m_effect_track, target.effect))
+                return target;
+            target.type = TARGET_PARAMETER;
+            target.track = m_effect_track;
+            return target;
+        }
         target.track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
         if (!target.track)
             return target;
@@ -511,14 +624,24 @@ public:
         return target;
     }
 
-    // Whether the value of a fader is between two positions, which is where a
-    // fader takes over with the motors off
-    bool IsValueBetween(int fader, int from, int to) const
+    // Whether a fader without a motor controls its value after a move between two
+    // positions: it has reached the value, or a switch or stepped parameter has not
+    // changed since the fader moved it.
+    bool IsInControl(int fader, int from, int to) const
     {
         Target target = GetTarget(CONTROL_FADER, fader);
         int pos = GetTargetPos(&target);
-        return from >= 0 && pos >= 0 && pos >= std::min(from, to) - PICKUP_TOLERANCE
-            && pos <= std::max(from, to) + PICKUP_TOLERANCE;
+        if (from < 0 || pos < 0)
+            return false;
+        if (target.type == TARGET_PARAMETER)
+        {
+            const ParameterMove* move = &m_parameter_moves[CONTROL_FADER][fader];
+            if (move->parameter == target.parameter
+                && normalizedToInt14(move->wanted) == from
+                && normalizedToInt14(move->result) == pos)
+                return true;
+        }
+        return pos >= std::min(from, to) - PICKUP_TOLERANCE && pos <= std::max(from, to) + PICKUP_TOLERANCE;
     }
 
     // Writes the value of a fader. With the motors off, a mark shows which way the
@@ -528,7 +651,7 @@ public:
         Target target = GetTarget(CONTROL_FADER, fader);
         GetTargetText(&target, text);
         int pos = m_known_pos[fader];
-        if (!text[0] || AreMotorsOn() || IsValueBetween(fader, pos, pos))
+        if (!text[0] || AreMotorsOn() || IsInControl(fader, pos, pos))
             return;
         if (pos < 0)
             AddPickupMark(text, '?');
@@ -683,16 +806,23 @@ public:
             return;
         }
         m_fader_pos[fader] = value;
-        m_is_picked_up[fader] = AreMotorsOn() || IsValueBetween(fader, lastPos, value);
+        m_is_picked_up[fader] = AreMotorsOn() || IsInControl(fader, lastPos, value);
         if (!m_is_picked_up[fader])
             return;
 
         Target target = GetTarget(CONTROL_FADER, fader);
         if (!target.type)
+        {
+            m_vol_lastpos[fader] = -1; // the motor is not there anymore
+            m_motor_due[fader] = 0;
             return;
+        }
         if (AreMotorsOn() && m_midiout)
             SendMotor(fader, value);
-        SetTargetValue(&target, PosToTargetValue(target.type, value), false);
+        if (target.type == TARGET_PARAMETER)
+            SetParameter(CONTROL_FADER, fader, &target, value / FADER_MAX);
+        else
+            SetTargetValue(&target, PosToTargetValue(target.type, value), false);
     }
 
     void OnRotaryEncoder(int encoder, int value)
@@ -704,7 +834,184 @@ public:
             return;
 
         Target target = GetTarget(CONTROL_ENCODER, encoder);
-        SetTargetValue(&target, StepsToTargetChange(target.type, steps), true);
+        if (target.type == TARGET_PARAMETER)
+            TurnParameter(encoder, &target, steps);
+        else
+            SetTargetValue(&target, StepsToTargetChange(target.type, steps), true);
+    }
+
+    void SetParameter(int control, int strip, const Target* target, double value)
+    {
+        TrackFX_SetParamNormalized(target->track, target->effect, target->parameter, value);
+        RememberMove(control, strip, target, value);
+    }
+
+    void RememberMove(int control, int strip, const Target* target, double wanted)
+    {
+        ParameterMove* move = &m_parameter_moves[control][strip];
+        if (move->isHeld && move->parameter != target->parameter)
+            TrackFX_EndParamEdit(target->track, target->effect, move->parameter);
+        move->parameter = target->parameter;
+        move->wanted = wanted;
+        move->result = TrackFX_GetParamNormalized(target->track, target->effect, target->parameter);
+        move->isHeld = true;
+    }
+
+    void TurnParameter(int encoder, const Target* target, int steps)
+    {
+        MediaTrack* track = target->track;
+        double step = 0;
+        double smallStep = 0;
+        double largeStep = 0;
+        bool isToggle = false;
+        double minimum = 0;
+        double maximum = 0;
+        double middle = 0;
+        double value = TrackFX_GetParamEx(track, target->effect, target->parameter, &minimum, &maximum, &middle);
+        bool hasSteps = TrackFX_GetParameterStepSizes(
+            track,
+            target->effect,
+            target->parameter,
+            &step,
+            &smallStep,
+            &largeStep,
+            &isToggle
+        );
+        // JSFX report the resolution of continuous parameters as their step.
+        if (hasSteps && step >= PARAMETER_STEP * (maximum - minimum))
+        {
+            value = std::clamp(value + steps * step, minimum, maximum);
+            TrackFX_SetParam(track, target->effect, target->parameter, value);
+            value = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
+            RememberMove(CONTROL_ENCODER, encoder, target, value);
+            return;
+        }
+
+        value = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
+        const ParameterMove* move = &m_parameter_moves[CONTROL_ENCODER][encoder];
+        if (move->parameter == target->parameter && move->result == value)
+            value = move->wanted;
+        SetParameter(CONTROL_ENCODER, encoder, target, std::clamp(value + steps * PARAMETER_STEP, 0.0, 1.0));
+    }
+
+    // REAPER keeps a parameter at the value it got, also against automation, until
+    // it hears that the edit has ended.
+    void ReleaseParameters(bool isForced)
+    {
+        int effect = GetEffectIndex();
+        for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
+            for (int strip = 0; strip < STRIP_COUNT; strip++)
+            {
+                ParameterMove* move = &m_parameter_moves[control][strip];
+                if (!move->isHeld)
+                    continue;
+                bool isTouched = control == CONTROL_FADER ? IsFaderTouched(strip, m_now) : IsEncoderTouched(strip, m_now);
+                if (isTouched && !isForced)
+                    continue;
+                move->isHeld = false;
+                if (effect >= 0)
+                    TrackFX_EndParamEdit(m_effect_track, effect, move->parameter);
+            }
+    }
+
+    // Shows the first effect of the selected track in plug-in mode, unless the
+    // shown effect is still there.
+    void FollowSelectedTrack()
+    {
+        bool isShowing = m_is_default && m_mode == MODE_PLUGIN;
+        MediaTrack* track = isShowing ? GetSelectedTrack2(0, 0, true) : nullptr;
+        if (!track || track != m_effect_track || GetEffectIndex() < 0)
+            ShowEffect(track, 0);
+    }
+
+    // Shows nothing when there is no such effect.
+    void ShowEffect(MediaTrack* track, int index)
+    {
+        const GUID* guid = track ? TrackFX_GetFXGUID(track, index) : nullptr;
+        if (!guid && !m_effect_track)
+            return;
+
+        ReleaseParameters(true);
+        memset(m_parameter_moves, 0, sizeof(m_parameter_moves));
+        CloseEffectWindow();
+        m_effect_track = guid ? track : nullptr;
+        m_effect_guid = guid ? *guid : GUID();
+        m_parameter_page = 0;
+        ShowPage();
+
+        if (guid && (m_cfg_flags & CONFIG_FLAG_EFFECT_WINDOW) && !TrackFX_GetOpen(track, index))
+        {
+            TrackFX_Show(track, index, 3);
+            m_effect_window = TrackFX_GetFloatingWindow(track, index);
+        }
+    }
+
+    // A window that the user has opened since has another handle, and stays open.
+    void CloseEffectWindow()
+    {
+        int index = GetEffectIndex();
+        HWND window = m_effect_window;
+        m_effect_window = nullptr;
+        if (window && index >= 0 && TrackFX_GetFloatingWindow(m_effect_track, index) == window)
+            TrackFX_Show(m_effect_track, index, 2);
+    }
+
+    // Returns false for the buttons that do the same in all modes.
+    bool OnPluginButton(int button)
+    {
+        int strip = button % STRIP_COUNT;
+        if (button <= 0x07)
+            SetParameterPage(button);
+        else if (button >= 0x10 && button <= 0x17)
+            OnEffectMute(strip);
+        else if (button >= 0x18 && button <= 0x27) // select, or pushing a V-Pot
+            OnEffectSelect(strip);
+        else if (button == 0x2e || button == 0x54)
+            SetParameterPage(std::min(m_parameter_page - 1, GetLastParameterPage()));
+        else if (button == 0x2f || button == 0x55)
+            SetParameterPage(m_parameter_page + 1);
+        else if (button == 0x30 || button == 0x31)
+            SelectNextTrack(button == 0x31 ? 1 : -1);
+        else
+            return button <= 0x0f || button == 0x32 || button == 0x5d; // solo and flip do nothing
+        return true;
+    }
+
+    int GetLastParameterPage() const
+    {
+        int effect = GetEffectIndex();
+        int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
+        return std::max(count - 1, 0) / STRIP_COUNT;
+    }
+
+    void SetParameterPage(int page)
+    {
+        if (page < 0 || page > GetLastParameterPage())
+            return;
+        m_parameter_page = page;
+        ShowPage();
+    }
+
+    void OnEffectMute(int index)
+    {
+        if (m_effect_track && index < TrackFX_GetCount(m_effect_track))
+            TrackFX_SetEnabled(m_effect_track, index, !TrackFX_GetEnabled(m_effect_track, index));
+    }
+
+    void OnEffectSelect(int index)
+    {
+        if (m_effect_track && index < TrackFX_GetCount(m_effect_track) && index != GetEffectIndex())
+            ShowEffect(m_effect_track, index);
+    }
+
+    // Skips tracks that the mixer doesn't show.
+    void SelectNextTrack(int direction)
+    {
+        MediaTrack* selected = GetSelectedTrack2(0, 0, true);
+        int id = selected ? std::max(CSurf_TrackToID(selected, true), 0) : 0;
+        MediaTrack* track = id + direction > 0 ? CSurf_TrackFromID(id + direction, true) : nullptr;
+        if (track)
+            OnChannelSelect(track, false);
     }
 
     void OnJogWheel(int value)
@@ -804,6 +1111,8 @@ public:
             mcu->m_mode = GetLowestMode(mcu->m_is_split ? splitModes : modemask & g_mode_is_global);
             mcu->UpdateModeLeds();
         }
+        for (CSurf_MCULive* mcu : g_mcu_list)
+            mcu->ShowPage();
 
         CSurf_ResetAllCachedVolPanStates();
         g_is_refresh_needed = true;
@@ -813,11 +1122,16 @@ public:
     {
         if (!m_midiout || !m_is_default)
             return;
-        for (int mode = MODE_TRACK; mode <= MODE_SENDS; mode++)
-            SendButton(0x28 + mode - 1, m_modemask & 1 << (mode - 1) ? 1 : 0);
-        SendButton(0x5b, m_modemask & 1 << (MODE_SENDS - 1) ? 1 : 0);
-        SendButton(0x32, m_flipmode ? 1 : 0);
-        SendButton(0x5d, m_flipmode ? 1 : 0);
+        int isTrack = m_modemask & 1 << (MODE_TRACK - 1) ? 1 : 0;
+        int isSends = m_modemask & 1 << (MODE_SENDS - 1) ? 1 : 0;
+        int isPlugin = m_modemask & 1 << (MODE_PLUGIN - 1) ? 1 : 0;
+        SendButton(0x28, isTrack);
+        SendButton(0x29, isSends);
+        SendButton(0x5b, isSends);
+        SendButton(0x2b, isPlugin);
+        SendButton(0x5c, isPlugin);
+        SendButton(0x32, IsFlipped() ? 1 : 0);
+        SendButton(0x5d, IsFlipped() ? 1 : 0);
     }
 
     void OnFlip()
@@ -896,6 +1210,9 @@ public:
             m_button_last_time = m_now;
         }
 
+        if (m_mode == MODE_PLUGIN && OnPluginButton(button))
+            return;
+
         if (button <= 0x07)
             OnPage(button);
         else if (button <= 0x1f)
@@ -910,10 +1227,12 @@ public:
             else
                 OnChannelSelect(tr, isDoubleClick);
         }
-        else if (button == 0x28 || button == 0x29)
+        else if (button == 0x28 || button == 0x29 || button == 0x2b)
             OnModeSet(button - 0x28 + MODE_TRACK);
         else if (button == 0x5b) // rewind
             OnModeSet(MODE_SENDS);
+        else if (button == 0x5c) // forward
+            OnModeSet(MODE_PLUGIN);
         else if ((button >= 0x2e && button <= 0x31) || button == 0x54 || button == 0x55) // marker and nudge are for
                                                                                          // units without banks
             OnBankChannel(button & 1);
@@ -927,6 +1246,7 @@ public:
 
     void OnMIDIEvent(MIDI_event_t* evt)
     {
+        FollowSelectedTrack(); // it may have changed since the last event
         int status = evt->midi_message[0];
         int data1 = evt->midi_message[1] & 0x7f;
         int data2 = evt->midi_message[2] & 0x7f;
@@ -970,6 +1290,7 @@ public:
 
         for (int i = 0; i < STRIP_COUNT; i++)
             m_meter_db[i] = -2 * VU_BOTTOM;
+        memset(m_strip_lights, 0xff, sizeof(m_strip_lights));
         for (int i = 0; i < BUTTON_COUNT; i++)
         {
             // Marker, nudge, and rewind to record, which are for live functions
@@ -1065,7 +1386,9 @@ public:
     }
 
     void RunOutput();
-    void RunValueDisplay();
+    void RunPluginStrips();
+    void RunStripTexts();
+    void WriteStripText(int row, int strip, const char* text, bool isStale);
     void RunTimeDisplay();
     void RunMeters();
 
@@ -1090,6 +1413,9 @@ public:
 
         if (m_midiin)
             ReadInput();
+
+        FollowSelectedTrack();
+        ReleaseParameters(false);
 
         if (m_is_default)
         {
@@ -1170,6 +1496,14 @@ public:
         if (!m_is_default)
             return;
         m_is_value_display_stale = true;
+        if (m_mode == MODE_PLUGIN)
+        {
+            // Sends everything again, as a script or a reset may have changed it.
+            memset(m_pan_lastpos, 0xff, sizeof(m_pan_lastpos));
+            memset(m_strip_lights, 0xff, sizeof(m_strip_lights));
+            ShowPage();
+            return;
+        }
 
         for (int x = 0; x < STRIP_COUNT; x++)
         {
@@ -1181,8 +1515,8 @@ public:
             if (!m_midiout)
                 continue;
             m_pan_lastpos[x] = -1;
-            MoveMotor(x, m_flipmode ? panToInt14(0.0) : volToInt14(0.0));
-            SendEncoder(x, m_flipmode ? volToChar(0.0) : panToChar(0.0));
+            MoveMotor(x, IsFlipped() ? panToInt14(0.0) : volToInt14(0.0));
+            SendEncoder(x, IsFlipped() ? volToChar(0.0) : panToChar(0.0));
             SendButton(0x08 + x, 0); // reset solo
             SendButton(0x10 + x, 0); // reset mute
             SendButton(0x18 + x, 0); // reset selected
@@ -1201,13 +1535,13 @@ public:
 
         // The output track can be on a strip and on the master fader.
         bool isOnMasterFader = g_output_track ? trackid == g_output_track : id == MASTER_FADER;
-        if (isOnMasterFader && !m_flipmode)
+        if (isOnMasterFader && !IsFlipped())
             MoveMotor(MASTER_FADER, volToInt14(volume));
     }
 
     void ShowVolume(int strip, double volume)
     {
-        if (m_flipmode)
+        if (IsFlipped())
             SendEncoder(strip, volToChar(volume));
         else
             MoveMotor(strip, volToInt14(volume));
@@ -1228,11 +1562,11 @@ public:
     void ShowPan(int id, double pan)
     {
         // The faders have more steps than the encoder rings.
-        int value = m_flipmode ? panToInt14(pan) : panToChar(pan);
+        int value = IsFlipped() ? panToInt14(pan) : panToChar(pan);
         if (m_pan_lastpos[id] == value)
             return;
         m_pan_lastpos[id] = value;
-        if (m_flipmode)
+        if (IsFlipped())
             MoveMotor(id, value);
         else if (id < STRIP_COUNT)
             SendEncoder(id, value);
@@ -1299,7 +1633,7 @@ public:
             return false;
 
         double now = time_precise();
-        bool isOnFader = m_flipmode == (isPan != 0);
+        bool isOnFader = IsFlipped() == (isPan != 0);
         if (isOnFader && trackid == g_output_track && IsFaderTouched(MASTER_FADER, now))
             return true;
 
@@ -1308,7 +1642,12 @@ public:
             return false;
         if (isOnFader)
             return IsFaderTouched(id, now);
-        return id < STRIP_COUNT && m_pan_lasttouch[id] != 0 && now - m_pan_lasttouch[id] < FAKE_TOUCH_SECONDS;
+        return id < STRIP_COUNT && IsEncoderTouched(id, now);
+    }
+
+    bool IsEncoderTouched(int encoder, double now) const
+    {
+        return m_pan_lasttouch[encoder] != 0 && now - m_pan_lasttouch[encoder] < FAKE_TOUCH_SECONDS;
     }
 
     // Faders without a touch sensor count as touched for a while after a move.
@@ -1319,7 +1658,7 @@ public:
         if (!AreMotorsOn())
         {
             ValidateOutputTrack(); // REAPER can ask before the next Run()
-            if (!m_is_picked_up[fader] || !IsValueBetween(fader, m_known_pos[fader], m_known_pos[fader]))
+            if (!m_is_picked_up[fader] || !IsInControl(fader, m_known_pos[fader], m_known_pos[fader]))
                 return false;
         }
         if (m_fader_has_sensor[fader] || (m_cfg_flags & CONFIG_FLAG_FADER_TOUCH_MODE))
@@ -1348,18 +1687,24 @@ public:
         (isSplit ? g_split_bank_offset : g_allmcus_bank_offset) = offset;
         g_is_refresh_needed = true;
 
-        int page = offset / GetBankSize(isSplit);
         for (CSurf_MCULive* mcu : g_mcu_list)
             if (mcu->m_is_split == isSplit)
-                mcu->ShowPage(page - mcu->m_offset, offset);
+                mcu->ShowPage();
     }
 
-    // The page buttons continue from one unit to the next, so `page` is outside 0
-    // to 7 when another unit has the button of the current page.
-    void ShowPage(int page, int offset)
+    // The page buttons of the tracks continue from one unit to the next, so the
+    // current page can be on another unit. Each effect starts on the first unit.
+    void ShowPage()
     {
         if (!m_midiout || !m_is_default)
             return;
+        int offset = m_is_split ? g_split_bank_offset : g_allmcus_bank_offset;
+        int page = offset / GetBankSize(m_is_split) - m_offset;
+        if (m_mode == MODE_PLUGIN)
+        {
+            page = m_parameter_page;
+            offset = page * STRIP_COUNT;
+        }
         if (m_page >= 0)
             SendButton(m_page, 0);
         m_page = page >= 0 && page < STRIP_COUNT ? page : -1;
@@ -1479,18 +1824,58 @@ static void parseParms(const char* str, int parms[PARM_COUNT])
 
 void CSurf_MCULive::RunOutput()
 {
-    RunValueDisplay();
+    RunStripTexts();
     if (!m_midiout)
         return;
     if (!m_is_mcuex)
         RunTimeDisplay();
-    RunMeters();
+    if (m_mode == MODE_PLUGIN)
+        RunPluginStrips();
+    else
+        RunMeters();
+}
+
+// Sends what has changed. REAPER doesn't report every change of an effect, such
+// as when it goes offline, so this asks for all values.
+void CSurf_MCULive::RunPluginStrips()
+{
+    int effect = GetEffectIndex();
+    int count = effect < 0 ? 0 : TrackFX_GetCount(m_effect_track);
+    for (int i = 0; i < STRIP_COUNT; i++)
+    {
+        // A switch goes to one of its ends, but not against the hand.
+        if (!m_fader_touchstate[i] && m_now - m_fader_lasttouch[i] >= FADER_REPOS_SECONDS)
+        {
+            Target target = GetTarget(CONTROL_FADER, i);
+            MoveMotor(i, std::max(GetTargetPos(&target), 0)); // down when it is unused
+        }
+
+        Target target = GetTarget(CONTROL_ENCODER, i);
+        double value = 0;
+        int ring = GetTargetValue(&target, &value) ? (int)(std::clamp(value, 0.0, 1.0) * 127 + 0.5) : 0;
+        if (m_pan_lastpos[i] != ring)
+        {
+            m_pan_lastpos[i] = ring;
+            SendEncoder(i, ring);
+        }
+
+        bool isOff = i < count && !TrackFX_GetEnabled(m_effect_track, i);
+        int lights[3] = {0, isOff ? 0x7f : 0, i == effect ? 0x7f : 0}; // solo, mute and select
+        for (int k = 0; k < 3; k++)
+        {
+            int light = k * STRIP_COUNT + i;
+            if (m_strip_lights[light] == lights[k])
+                continue;
+            m_strip_lights[light] = lights[k];
+            SendButton(0x08 + light, lights[k]);
+        }
+    }
 }
 
 // Writes the values on the V-Pots to the second row, right after the track
-// names or when they have changed. Text that a script wrote there stays until
-// then.
-void CSurf_MCULive::RunValueDisplay()
+// names or when they have changed, and in plug-in mode the parameter names to
+// the first row. Text that a script wrote there stays until then.
+void CSurf_MCULive::RunStripTexts()
 {
     bool isStale = m_is_value_display_stale;
     if (!isStale && m_now - m_value_display_lastrun < VALUE_DISPLAY_SECONDS)
@@ -1498,18 +1883,33 @@ void CSurf_MCULive::RunValueDisplay()
     m_value_display_lastrun = m_now;
     m_is_value_display_stale = false;
 
+    char names[STRIP_COUNT][TEXT_SIZE] = {};
+    int nameCount = 0;
     for (int i = 0; i < STRIP_COUNT; i++)
     {
-        char text[VALUE_TEXT_SIZE] = "";
         Target target = GetTarget(CONTROL_ENCODER, i);
+        char text[VALUE_TEXT_SIZE] = "";
         GetTargetText(&target, text);
-        if (!isStale && !strcmp(text, m_value_texts[i]))
-            continue;
-        memcpy(m_value_texts[i], text, sizeof(text));
-        // the last character separates the strips
-        text[STRIP_TEXT_SIZE - 1] = 0;
-        UpdateMackieDisplay(DISPLAY_ROW_SIZE + i * STRIP_TEXT_SIZE, text, STRIP_TEXT_SIZE);
+        WriteStripText(1, i, text, isStale);
+        if (target.type == TARGET_PARAMETER)
+            TrackFX_GetParamName(target.track, target.effect, target.parameter, names[nameCount++], TEXT_SIZE);
     }
+    if (m_mode != MODE_PLUGIN)
+        return;
+    int sharedSize = GetSharedWordsSize(names, nameCount);
+    for (int i = 0; i < STRIP_COUNT; i++)
+        WriteStripText(0, i, i < nameCount ? names[i] + sharedSize : "", isStale);
+}
+
+void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool isStale)
+{
+    // the last character separates the strips
+    char shown[STRIP_TEXT_SIZE] = "";
+    CopyDisplayText(shown, text, STRIP_TEXT_SIZE - 1);
+    if (!isStale && !strcmp(shown, m_strip_texts[row][strip]))
+        return;
+    memcpy(m_strip_texts[row][strip], shown, sizeof(shown));
+    UpdateMackieDisplay(row * DISPLAY_ROW_SIZE + strip * STRIP_TEXT_SIZE, shown, STRIP_TEXT_SIZE);
 }
 
 // Fills the display from the right.
@@ -1723,6 +2123,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             CheckDlgButton(hwndDlg, IDC_CHECK1, BST_CHECKED);
         if (!(parms[4] & CONFIG_FLAG_MOTORS_OFF))
             CheckDlgButton(hwndDlg, IDC_CHECK2, BST_CHECKED);
+        if (parms[4] & CONFIG_FLAG_EFFECT_WINDOW)
+            CheckDlgButton(hwndDlg, IDC_CHECK3, BST_CHECKED);
     }
     break;
     case WM_USER + 1024:
@@ -1737,6 +2139,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
             if (!IsDlgButtonChecked(hwndDlg, IDC_CHECK2))
                 cflags |= CONFIG_FLAG_MOTORS_OFF;
+            if (IsDlgButtonChecked(hwndDlg, IDC_CHECK3))
+                cflags |= CONFIG_FLAG_EFFECT_WINDOW;
             snprintf(
                 (char*)lParam,
                 wParam,
@@ -1805,8 +2209,8 @@ static const char* defstring_Map =
     "tracks\". " //
     "Or remap button to another button if your MCU button layout doesnt play "
     "nicely with default MCULive mappings. "
-    "By default 0x00 .. 0x1f, 0x28, 0x29, 0x2e .. 0x32, 0x54, 0x55 and 0x5b .. "
-    "0x5f are in use, though 0x5c and 0x5f do nothing yet. A command "
+    "By default 0x00 .. 0x29, 0x2b, 0x2e .. 0x32, 0x54, 0x55 and 0x5b .. "
+    "0x5f are in use, though 0x5f does nothing yet. A command "
     "replaces the default function of a button, and command 0 brings it back. "
     "Button numbers are second column (prefixed with 0x) e.g. '90 5e' 0x5e for "
     "'transport : play', roughly. \n"
@@ -2025,7 +2429,8 @@ static const char* defstring_GetFaderText =
     "int\0int,int,char*,int\0"
     "device,faderIdx,textOut,textOut_sz\0"
     "Gets the value that a zero-indexed fader controls as text, such as -3.5 dB "
-    "without the unit, or 50L for a pan. Empty when the fader controls nothing. "
+    "without the unit, 50L for a pan, or up to 6 characters of what a plug-in "
+    "shows for a parameter. Empty when the fader controls nothing. "
     "With motor faders turned off, ^ or v follows while the fader has to go up or "
     "down to reach the value, and ? while its position is unknown. "
     "Returns the number of characters, or -1 for an unknown device or fader.";
@@ -2289,14 +2694,16 @@ static const char* defstring_GetMode =
     "int\0int,bool*\0"
     "device,isFlipOut\0"
     "Gets what the device controls: 1 = tracks, 2 = sends to the selected track, "
+    "4 = the parameters of an effect on the selected track, "
     "0 = nothing, since a script has disabled the default operation, or -1 for "
-    "an unknown device. Flip swaps the faders and the V-Pots.";
+    "an unknown device. Flip swaps the faders and the V-Pots, and is never on in "
+    "mode 4.";
 
 static int GetMode(int device, bool* isFlipOut)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     bool isDefault = mcu && mcu->m_is_default;
-    *isFlipOut = isDefault && mcu->m_flipmode;
+    *isFlipOut = isDefault && mcu->IsFlipped();
     if (!mcu)
         return -1;
     return isDefault ? mcu->m_mode : 0;

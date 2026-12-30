@@ -10,6 +10,8 @@ local modes = {
           buttons = "Select: track   Mute: track   Rec: page   Bank: page" },
   [2] = { name = "SENDS", faders = "send volume", vpots = "send pan",
           buttons = "Select: send target   Mute: send on/off   Rec: page   Bank: page" },
+  [4] = { name = "PLUG-IN", faders = "parameter", vpots = "parameter",
+          buttons = "Select: effect   Mute: on/off   Rec: page   Bank: page" },
 }
 local strip_count = 8
 local row_size = 56 -- characters on one row of the display

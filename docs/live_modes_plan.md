@@ -16,7 +16,7 @@ Not goals: play, stop and record on the unit, mixing while in Plug-in mode, and 
 | --- | --- | --- |
 | Track | Track `0x28`, or press the current mode again | Exists |
 | Sends | Send `0x29`, Rewind `0x5b` | Exists |
-| Plug-in | Plug-in `0x2b`, Forward `0x5c` | New |
+| Plug-in | Plug-in `0x2b`, Forward `0x5c` | Exists |
 | EQ | EQ `0x2c`, Record `0x5f` | New; Plug-in mode on the first EQ of the track |
 
 Pan `0x2a` and Instrument `0x2d` stay free for scripts.
@@ -47,7 +47,7 @@ Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-conten
 | Button | Number | Function | Light |
 | --- | --- | --- | --- |
 | Rewind | `0x5b` | Send | Sends mode is on |
-| Forward | `0x5c` | Plug-in, free until step 4 | Plug-in mode is on |
+| Forward | `0x5c` | Plug-in | Plug-in mode is on |
 | Stop | `0x5d` | Flip | Flip is on |
 | Play | `0x5e` | Tap tempo | Off |
 | Record | `0x5f` | EQ, free until step 5 | The shown effect is an EQ |
@@ -101,7 +101,7 @@ A change of the setting takes effect at once, without a restart: REAPER creates 
 
 V-Pots send steps and not positions, so they never jump.
 
-## Step 4: Plug-in mode
+## Step 4: Plug-in mode (done)
 
 The unit controls one effect on the selected track, which can also be the master track. The master track has no Select button, so it is selected in REAPER.
 
@@ -125,7 +125,17 @@ The unit controls one effect on the selected track, which can also be the master
 - Units without Channel buttons change tracks by going back to Track mode.
 - Unused strips have a blank display and their faders down.
 - A checkbox in the settings of the control surface, "Show the effect's window", is off by default. When it is on, the window of the current effect opens in Plug-in mode. Choosing another effect or leaving the mode closes it, but windows that the user opened stay open.
-- Update the button table in the README, and remove "WIP" for EQ, instruments and FX.
+- A flip from before has no effect in Plug-in mode, and comes back with the tracks or sends.
+- When the shown effect is removed, the first one is shown. When the effects change their order, the unit stays on the same effect.
+- An effect that is offline has blank strips, as REAPER gives no values for it.
+- With several units in Plug-in mode, which only a script can set up, each one has its own effect and page.
+
+Seen in REAPER 7.86, and why it is built this way:
+
+- REAPER keeps a parameter at the value it got, also against automation in read mode, until `TrackFX_EndParamEdit`. The extension calls it when a fader is released, or three seconds after the last move of a V-Pot or of a fader without a sensor. This also makes touch automation work.
+- The values are read at the rate of the surface, instead of waiting for `CSURF_EXT_SETFXPARAM`. That message comes for automation and presets, but not when an effect goes offline or after an undo, and it can hold the value before the plug-in rounds it.
+- The step sizes are in the units of the plug-in, and not normalized. JSFX report the resolution of continuous parameters as their step, such as 0.01 dB, so a step below half a percent of the range counts as none.
+- REAPER's own Bypass and Delta round to 0 or 1 and report no step. A V-Pot therefore goes on from the value it wanted, and turns them on in the middle of the range.
 
 ## Step 5: EQ
 

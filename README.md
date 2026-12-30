@@ -15,13 +15,14 @@
   * Works nicely in studio production too.
   * Works nicely in tandem with ReaSolotus.
     * To get discrete solo/monitoring bus.
-  * 'Console split' modes for sends (EQ, inst & FXs WIP)
-    * With multiple MCUs.
+  * 'Console split' modes for sends and effects
+    * With multiple MCUs, the last one changes its mode and the others stay on the tracks.
   * Rec arm buttons as fixed bank/page/layer shortcuts.
   * Assignable buttons via ReaScript API.
   * Sends as 'Sends on faders' to selected target track.
     * Mute enables/disables send to selected target track.
     * V-Pots as send pans.
+  * Any effect on the selected track, without setup, in [plug-in mode](#plug-in-mode).
   * Show/hide tracks from REAPER Mixer Control Panel (MCP).
   * If track with name containing words 'mcu' and 'live' is found, Master fader gets attached to it. The project remembers the track, also when it is renamed.
 
@@ -37,21 +38,43 @@
 | Select | Select only this track; double press clears the selection |
 | Track | Faders control the tracks |
 | Send, Rewind | Faders control the sends to the selected track; press again for the tracks |
+| Plug-in, Forward | Faders and V-Pots control an effect; press again for the tracks |
 | Bank and Channel left, right | Move by all the faders |
 | Marker, Nudge | Bank left, right |
 | Flip, Stop | Swap faders and V-Pots, also for sends |
 | Play | Tap tempo |
-| Forward, Record | Nothing yet |
+| Record | Nothing yet |
 
-The transport buttons have these functions because small units often lack the other ones. The Rewind light shows that sends are on, and the Stop light shows flip. No light shows whether REAPER plays or records.
+The transport buttons have these functions because small units often lack the other ones. The Rewind light shows that sends are on, the Forward light shows plug-in mode, and the Stop light shows flip. No light shows whether REAPER plays or records.
 
-Pushing a V-Pot does nothing. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, the arrow buttons scroll.
+Pushing a V-Pot does nothing, except in plug-in mode. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, the arrow buttons scroll.
 
 To assign an action to a button with a function, such as Play, a script can pass it to the action list with `MCULive_SetButtonPassthrough`, or give it a command with `MCULive_Map`.
 
+### Plug-in mode
+
+The unit controls one effect on the selected track, starting with the first one. For effects on the master track, select it in REAPER.
+
+| Control | Function in plug-in mode |
+| --- | --- |
+| Faders and V-Pots 1 to 8 | The same eight parameters; V-Pots move them in small steps |
+| Master fader | Master volume |
+| Select, or push a V-Pot | Choose one of the first eight effects; the light shows the current one |
+| Mute | Turn the effect on or off; the light shows that it is off |
+| Rec arm 1 to 8 | Go to parameter page 1 to 8 |
+| Bank left, right, or Marker, Nudge | Previous or next parameter page, also after page 8 |
+| Channel left, right | Previous or next track |
+| Solo, Flip | Nothing |
+
+* A unit without Channel buttons changes the track by going back to the tracks and using Select.
+* Strips without a parameter are blank, and their faders are down. So are all strips when the effect is offline, or when no effect is there.
+* Words that all names on a page start with, such as "Band 1", are left out of the display.
+* In touch mode, REAPER writes automation while a fader is touched. A V-Pot, and a fader without a touch sensor, count as touched for three seconds after a move.
+* "Show the effect's window" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or leave plug-in mode. Windows that you have opened yourself stay open.
+
 ### Display
 
-The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB. Units without a display can use the [monitor window](#monitor-window).
+The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB. In plug-in mode the rows show the names and values of the parameters. Units without a display can use the [monitor window](#monitor-window).
 
 ### Motor delay
 

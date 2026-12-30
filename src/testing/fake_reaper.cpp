@@ -3,6 +3,7 @@
 #include "csurf.h"
 
 #include <algorithm>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -185,6 +186,8 @@ static bool FakeGetTrackName(MediaTrack* track, char* name, int size)
 
 static bool FakeValidatePtr2(ReaProject*, void* pointer, const char*)
 {
+    if (pointer == &fakeReaper.master)
+        return true;
     for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
         if (track.get() == pointer)
             return true;
@@ -249,8 +252,17 @@ static MediaTrack* FakeGetSelectedTrack(ReaProject*, int index)
     return nullptr;
 }
 
+// The master track comes first.
+static MediaTrack* FakeGetSelectedTrack2(ReaProject* project, int index, bool wantMaster)
+{
+    if (wantMaster && fakeReaper.master.isSelected && index-- == 0)
+        return (MediaTrack*)&fakeReaper.master;
+    return FakeGetSelectedTrack(project, index);
+}
+
 static void FakeSetOnlyTrackSelected(MediaTrack* track)
 {
+    fakeReaper.master.isSelected = ToFake(track) == &fakeReaper.master;
     for (const std::unique_ptr<FakeTrack>& other : fakeReaper.tracks)
         other->isSelected = other.get() == ToFake(track);
 }
@@ -444,6 +456,195 @@ static void FakeUpdateAllExternalSurfaces()
     }
 }
 
+// Effects
+
+double GetNormalized(const FakeParameter& parameter)
+{
+    if (parameter.value < parameter.middle)
+        return (parameter.value - parameter.minimum) / (parameter.middle - parameter.minimum) * 0.5;
+    return 0.5 + (parameter.value - parameter.middle) / (parameter.maximum - parameter.middle) * 0.5;
+}
+
+static void SetRaw(FakeParameter* parameter, double value)
+{
+    if (parameter->grid > 0)
+        value = parameter->minimum + floor((value - parameter->minimum) / parameter->grid + 0.5) * parameter->grid;
+    parameter->value = std::clamp(value, parameter->minimum, parameter->maximum);
+}
+
+void SetNormalized(FakeParameter* parameter, double value)
+{
+    double middle = parameter->middle;
+    if (value < 0.5)
+        SetRaw(parameter, parameter->minimum + value * 2. * (middle - parameter->minimum));
+    else
+        SetRaw(parameter, middle + (value - 0.5) * 2. * (parameter->maximum - middle));
+}
+
+static FakeEffect* GetEffect(MediaTrack* track, int index)
+{
+    std::vector<FakeEffect>& effects = ToFake(track)->effects;
+    return index >= 0 && index < (int)effects.size() ? &effects[index] : nullptr;
+}
+
+// Null also for an effect that is offline
+static FakeParameter* GetParameter(MediaTrack* track, int index, int parameter)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    if (!effect || effect->isOffline || parameter < 0 || parameter >= (int)effect->parameters.size())
+        return nullptr;
+    return &effect->parameters[parameter];
+}
+
+static int FakeEffectCount(MediaTrack* track)
+{
+    return (int)ToFake(track)->effects.size();
+}
+
+static GUID* FakeEffectGuid(MediaTrack* track, int index)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    return effect ? &effect->guid : nullptr;
+}
+
+static bool FakeEffectEnabled(MediaTrack* track, int index)
+{
+    return GetEffect(track, index) && GetEffect(track, index)->isEnabled;
+}
+
+static void FakeSetEffectEnabled(MediaTrack* track, int index, bool isEnabled)
+{
+    if (GetEffect(track, index))
+        GetEffect(track, index)->isEnabled = isEnabled;
+}
+
+static bool FakeEffectOffline(MediaTrack* track, int index)
+{
+    return GetEffect(track, index) && GetEffect(track, index)->isOffline;
+}
+
+static int FakeParameterCount(MediaTrack* track, int index)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    if (!effect)
+        return 0;
+    return effect->isOffline ? 3 : (int)effect->parameters.size(); // bypass, wet and delta
+}
+
+static bool FakeParameterName(MediaTrack* track, int index, int parameter, char* name, int size)
+{
+    if (FakeEffectOffline(track, index))
+    {
+        const char* names[] = {"Bypass", "Wet", "Delta"};
+        snprintf(name, size, "%s", parameter < 3 ? names[parameter] : "");
+        return parameter < 3;
+    }
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    snprintf(name, size, "%s", fake ? fake->name.c_str() : "");
+    return fake != nullptr;
+}
+
+static bool FakeParameterText(MediaTrack* track, int index, int parameter, char* text, int size)
+{
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    text[0] = 0;
+    if (fake)
+        snprintf(text, size, "%.2f%s", fake->value, fake->unit.c_str());
+    return fake != nullptr;
+}
+
+static double FakeParameterNormalized(MediaTrack* track, int index, int parameter)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    if (effect && effect->isOffline && parameter < 3)
+        return 0.;
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    return fake ? GetNormalized(*fake) : -1.;
+}
+
+static double
+FakeParameterRange(MediaTrack* track, int index, int parameter, double* minimum, double* maximum, double* middle)
+{
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    if (!fake)
+        return -1.;
+    *minimum = fake->minimum;
+    *maximum = fake->maximum;
+    *middle = fake->middle;
+    return fake->value;
+}
+
+static bool FakeParameterSteps(
+    MediaTrack* track,
+    int index,
+    int parameter,
+    double* step,
+    double* smallStep,
+    double* largeStep,
+    bool* isToggle
+)
+{
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    if (!fake || fake->step == 0)
+        return false;
+    *step = fake->step;
+    *smallStep = *largeStep = 0;
+    *isToggle = fake->isToggle;
+    return true;
+}
+
+static bool FakeSetParameterNormalized(MediaTrack* track, int index, int parameter, double value)
+{
+    if (FakeEffectOffline(track, index) && parameter == 0)
+        FakeSetEffectEnabled(track, index, value < 0.5);
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    if (!fake)
+        return false;
+    SetNormalized(fake, value);
+    fake->isHeld = true;
+    return true;
+}
+
+static bool FakeSetParameter(MediaTrack* track, int index, int parameter, double value)
+{
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    if (!fake)
+        return false;
+    SetRaw(fake, value);
+    fake->isHeld = true;
+    return true;
+}
+
+static bool FakeEndParameterEdit(MediaTrack* track, int index, int parameter)
+{
+    FakeParameter* fake = GetParameter(track, index, parameter);
+    if (fake)
+        fake->isHeld = false;
+    return fake != nullptr;
+}
+
+static HWND FakeFloatingWindow(MediaTrack* track, int index)
+{
+    return GetEffect(track, index) ? GetEffect(track, index)->window : nullptr;
+}
+
+static bool FakeEffectOpen(MediaTrack* track, int index)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    return effect && (effect->window || effect->isInOpenChain);
+}
+
+static void FakeShowEffect(MediaTrack* track, int index, int flag)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    if (!effect)
+        return;
+    if (flag == 3 && !effect->window && !effect->isOffline)
+        effect->window = (HWND)(uintptr_t)++fakeReaper.windowCount;
+    if (flag == 2)
+        effect->window = nullptr;
+}
+
 static double FakeGetPeakInfo(MediaTrack* track, int)
 {
     return ToFake(track)->peak;
@@ -554,6 +755,7 @@ void ResetFakeReaper(int trackCount)
     FAKE(CSurf_TrackToID, FakeTrackToID);
     FAKE(CSurf_NumTracks, FakeNumTracks);
     FAKE(GetSelectedTrack, FakeGetSelectedTrack);
+    FAKE(GetSelectedTrack2, FakeGetSelectedTrack2);
     FAKE(SetOnlyTrackSelected, FakeSetOnlyTrackSelected);
     FAKE(CSurf_OnSelectedChange, FakeOnSelectedChange);
     FAKE(GetTrackNumSends, FakeGetTrackNumSends);
@@ -576,6 +778,23 @@ void ResetFakeReaper(int trackCount)
     CSurf_SetSurfaceSolo = FakeSetSurfaceSolo;
     CSurf_ResetAllCachedVolPanStates = FakeResetAllCachedVolPanStates;
     TrackList_UpdateAllExternalSurfaces = FakeUpdateAllExternalSurfaces;
+    FAKE(TrackFX_GetCount, FakeEffectCount);
+    FAKE(TrackFX_GetFXGUID, FakeEffectGuid);
+    FAKE(TrackFX_GetEnabled, FakeEffectEnabled);
+    FAKE(TrackFX_SetEnabled, FakeSetEffectEnabled);
+    FAKE(TrackFX_GetOffline, FakeEffectOffline);
+    FAKE(TrackFX_GetNumParams, FakeParameterCount);
+    FAKE(TrackFX_GetParamName, FakeParameterName);
+    FAKE(TrackFX_GetFormattedParamValue, FakeParameterText);
+    FAKE(TrackFX_GetParamNormalized, FakeParameterNormalized);
+    FAKE(TrackFX_GetParamEx, FakeParameterRange);
+    FAKE(TrackFX_GetParameterStepSizes, FakeParameterSteps);
+    FAKE(TrackFX_SetParamNormalized, FakeSetParameterNormalized);
+    FAKE(TrackFX_SetParam, FakeSetParameter);
+    FAKE(TrackFX_EndParamEdit, FakeEndParameterEdit);
+    FAKE(TrackFX_GetFloatingWindow, FakeFloatingWindow);
+    FAKE(TrackFX_GetOpen, FakeEffectOpen);
+    FAKE(TrackFX_Show, FakeShowEffect);
     FAKE(Track_GetPeakInfo, FakeGetPeakInfo);
     FAKE(DB2SLIDER, FakeDB2SLIDER);
     FAKE(SLIDER2DB, FakeSLIDER2DB);
