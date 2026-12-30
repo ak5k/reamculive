@@ -177,7 +177,8 @@ In MC mode, push the small encoders on the right for Track, Send and Plug-in, an
 
 `mculive_fx_mapping.lua` lists all parameters of the effect that you click in REAPER, with their V-Pot and fader numbers in [plug-in mode](#mapping-parameters). It needs REAPER 7 or later, and works without a connected unit. Load, run and stop it as the monitor.
 
-* Click a number in the V-Pot or Fader column and choose another one. The parameter moves there, and replaces the one that was mapped there. Clear brings the default back.
+* Click a number in the V-Pot or Fader column and choose another one. The parameter leaves its other mapped numbers, and replaces the one that was on the new number. Clear brings the default back.
+* The default number of a mapped parameter also keeps the parameter, until you put another one there.
 * Numbers count from 1 and go on over the pages, so 9 is the first strip of page 2.
 * A bright number is a mapping, and a dim one in brackets is the default. A dash means that another parameter has taken the default number.
 * The effect can be on a track or an item, an input effect, or in a container. The mapping is for the plug-in, and units use it at once.

@@ -68,8 +68,8 @@ local function clear_all(ident)
   end
 end
 
--- The name of the parameter that is on a number, without the characters that end
--- a menu item or underline a letter.
+-- The name of the parameter that is on a number, for a menu item. There, | starts
+-- the next item, and & underlines a letter unless it is doubled.
 local function menu_name(effect, parameter)
   if parameter >= call(effect, "GetNumParams") then
     return "parameter " .. parameter + 1 .. ", which the plug-in doesn't have"
@@ -77,6 +77,8 @@ local function menu_name(effect, parameter)
   local _, name = call(effect, "GetParamName", parameter, "")
   return (name:gsub("[|%c]", " "):gsub("&", "&&"))
 end
+
+local was_down = false -- the left mouse button
 
 -- Asks for a number. The script waits here until the menu closes, and another
 -- effect can have the focus then.
@@ -90,6 +92,7 @@ local function show_menu(effect, ident, control, parameter, mapping)
                             number + 1 .. (mapped and "   " .. menu_name(effect, mapped) or "")
   end
   local choice = gfx.showmenu(table.concat(items, "|"))
+  was_down = false -- so that the click that closes a menu can open the next one
   if choice == 1 then
     map(ident, control, parameter, nil)
   elseif choice > 1 then
@@ -123,21 +126,21 @@ local function show_parameters(effect, name, ident, is_click)
   local row_count = (gfx.h - list_top) // row_height
   first_row = math.max(0, math.min(first_row - gfx.mouse_wheel / 120 * rows_per_notch, count - row_count))
 
-  local width = gfx.measurestr("0")
-  local fader_x = math.max(gfx.w, 60 * width) - 10 * width -- a narrower window cuts the last columns
-  local vpot_x = fader_x - 10 * width
-  local value_x = vpot_x - 17 * width
-  local name_x = 8 + 6 * width
+  local char_width = gfx.measurestr("0")
+  local fader_x = math.max(gfx.w, 60 * char_width) - 10 * char_width -- a narrower window cuts the last columns
+  local vpot_x = fader_x - 10 * char_width
+  local value_x = vpot_x - 17 * char_width
+  local name_x = 8 + 6 * char_width
   local mappings = { [fader] = read_mapping(ident, fader), [vpot] = read_mapping(ident, vpot) }
 
   local is_mapped = next(mappings[fader].numbers) or next(mappings[vpot].numbers)
   draw(name, 8, 8, vpot_x - 16, bright)
-  local is_over_clear = draw_button("Clear all", fader_x - width, 6, 11 * width, is_mapped and bright or dim)
-  draw("   #", 8, list_top - row_height, 5 * width, dim)
+  local is_over_clear = draw_button("Clear all", fader_x - char_width, 6, 11 * char_width, is_mapped and bright or dim)
+  draw("   #", 8, list_top - row_height, 5 * char_width, dim)
   draw("Parameter", name_x, list_top - row_height, value_x - name_x, dim)
   draw("Value", value_x, list_top - row_height, vpot_x - value_x, dim)
-  draw("V-Pot", vpot_x + 4, list_top - row_height, 9 * width, dim)
-  draw("Fader", fader_x + 4, list_top - row_height, 9 * width, dim)
+  draw("V-Pot", vpot_x + 4, list_top - row_height, 9 * char_width, dim)
+  draw("Fader", fader_x + 4, list_top - row_height, 9 * char_width, dim)
 
   local clicked_parameter, clicked_control
   local first = math.floor(first_row)
@@ -145,14 +148,14 @@ local function show_parameters(effect, name, ident, is_click)
     local y = list_top + (parameter - first) * row_height
     local _, parameter_name = call(effect, "GetParamName", parameter, "")
     local _, value = call(effect, "GetFormattedParamValue", parameter, "")
-    draw(string.format("%4d", parameter + 1), 8, y + 2, 5 * width, dim)
-    draw(parameter_name, name_x, y + 2, value_x - name_x - width, bright)
-    draw(value, value_x, y + 2, vpot_x - value_x - width, bright)
+    draw(string.format("%4d", parameter + 1), 8, y + 2, 5 * char_width, dim)
+    draw(parameter_name, name_x, y + 2, value_x - name_x - char_width, bright)
+    draw(value, value_x, y + 2, vpot_x - value_x - char_width, bright)
     for control, x in pairs({ [fader] = fader_x, [vpot] = vpot_x }) do
       -- Without a mapping, a parameter is on its own number, if no other one is there.
       local numbers = mappings[control].numbers[parameter]
       local default = mappings[control].parameters[parameter] and "-" or "(" .. parameter + 1 .. ")"
-      if draw_button(numbers or default, x, y, 9 * width, numbers and bright or dim) then
+      if draw_button(numbers or default, x, y, 9 * char_width, numbers and bright or dim) then
         clicked_parameter, clicked_control = parameter, control
       end
     end
@@ -166,6 +169,7 @@ local function show_parameters(effect, name, ident, is_click)
   end
 end
 
+-- Shows the parameters, or returns a message why it can't.
 local function show(is_click)
   if not reaper.APIExists("MCULive_SetFXMapping") then
     return "The ReaMCULive extension is missing, or older than this script.\n" ..
@@ -190,18 +194,17 @@ local function set_toggle_state(state)
   reaper.RefreshToolbar2(section, command)
 end
 
-local was_down = false
-
 local function run()
   if gfx.getchar() < 0 then return end -- the window was closed
   local is_down = gfx.mouse_cap & 1 ~= 0
-  local message = show(is_down and not was_down)
+  local is_click = is_down and not was_down
+  was_down = is_down
+  local message = show(is_click)
   if message then
     gfx.set(bright)
     gfx.x, gfx.y = 8, 8
     gfx.drawstr(message)
   end
-  was_down = is_down
   gfx.mouse_wheel = 0
   gfx.update()
   reaper.defer(run)

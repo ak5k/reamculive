@@ -251,7 +251,7 @@ The useful parameters of a plug-in are often far apart or on late pages. A user 
 
 The script lists the parameters of the focused effect, on a track or an item, also an input effect or one in a container:
 
-- Clicking a V-Pot or fader number opens a menu with the numbers of pages 1 to 8 and the parameters that are mapped there. The choice moves the parameter: it leaves its other numbers of that control, and replaces the parameter that was there.
+- Clicking a V-Pot or fader number opens a menu with the numbers of pages 1 to 8 and the parameters that are mapped there. The choice moves the parameter: it leaves its other mapped numbers of that control, and replaces the parameter that was there. Its default number keeps it too until another parameter is put there.
 - The choice is for the plug-in that the menu was opened for, also when another effect gets the focus before the menu closes.
 - The menu marks a number whose parameter the plug-in doesn't have. As the list has no row for it, only Clear all or another choice for the number removes it.
 - It needs REAPER 7, as it finds the effect with `GetTouchedOrFocusedFX`, and only the `gfx` functions of REAPER.
