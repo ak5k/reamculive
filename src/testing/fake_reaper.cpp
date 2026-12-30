@@ -296,10 +296,15 @@ static int FakeCreateTrackSend(MediaTrack* track, MediaTrack* target)
   return (int)ToFake(track)->sends.size() - 1;
 }
 
+// The index counts the hardware outputs first, here and in Extended(), as seen
+// in REAPER 7.86.
 static double FakeOnSendVolumeChange(MediaTrack* track, int index, double value,
                                      bool isRelative)
 {
-  FakeSend& send = ToFake(track)->sends[index];
+  int sendIndex = index - ToFake(track)->hardwareOutputCount;
+  if (sendIndex < 0)
+    return value; // changes a hardware output
+  FakeSend& send = ToFake(track)->sends[sendIndex];
   send.volume = isRelative ? send.volume + value : value;
   for (IReaperControlSurface* surface : fakeReaper.surfaces)
     surface->Extended(CSURF_EXT_SETSENDVOLUME, track, &index, &send.volume);
@@ -309,7 +314,10 @@ static double FakeOnSendVolumeChange(MediaTrack* track, int index, double value,
 static double FakeOnSendPanChange(MediaTrack* track, int index, double value,
                                   bool isRelative)
 {
-  FakeSend& send = ToFake(track)->sends[index];
+  int sendIndex = index - ToFake(track)->hardwareOutputCount;
+  if (sendIndex < 0)
+    return value;
+  FakeSend& send = ToFake(track)->sends[sendIndex];
   send.pan = isRelative ? send.pan + value : value;
   for (IReaperControlSurface* surface : fakeReaper.surfaces)
     surface->Extended(CSURF_EXT_SETSENDPAN, track, &index, &send.pan);

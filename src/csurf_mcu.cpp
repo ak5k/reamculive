@@ -242,6 +242,13 @@ static int GetSendIndex(MediaTrack* src, MediaTrack* dst)
   return -1;
 }
 
+// The control surface and UI functions count the hardware outputs of the track
+// before its sends.
+static int GetSurfaceSendIndex(MediaTrack* src, int sendIndex)
+{
+  return GetTrackNumSends(src, 1) + sendIndex;
+}
+
 // `missing` is returned when there is no send to the selected track.
 static double GetSendValue(MediaTrack* src, const char* name, double missing)
 {
@@ -356,8 +363,8 @@ public:
       int idx = GetSendIndex(track, GetSelectedTrack(0, 0));
       if (idx < 0)
         return;
-      int hardwareOutputCount = GetTrackNumSends(track, 1);
-      GetTrackSendUIVolPan(track, hardwareOutputCount + idx, &volume, &pan);
+      GetTrackSendUIVolPan(track, GetSurfaceSendIndex(track, idx), &volume,
+                           &pan);
     }
     else
       GetTrackUIVolPan(track, &volume, &pan);
@@ -515,6 +522,7 @@ public:
       idx = GetSendIndex(tr, GetSelectedTrack(0, 0));
       if (idx < 0)
         return;
+      idx = GetSurfaceSendIndex(tr, idx);
     }
 
     // A unit pulls a released fader back to where it was last sent.
@@ -554,6 +562,7 @@ public:
       int idx = GetSendIndex(tr, GetSelectedTrack(0, 0));
       if (idx < 0)
         return;
+      idx = GetSurfaceSendIndex(tr, idx);
       if (m_flipmode)
         CSurf_OnSendVolumeChange(tr, idx, volume, true);
       else
@@ -1267,8 +1276,10 @@ public:
 
     MediaTrack* track = (MediaTrack*)parm1;
     int strip = GetStripIndex(track);
-    if (strip < 0 || strip >= STRIP_COUNT ||
-        *(int*)parm2 != GetSendIndex(track, GetSelectedTrack(0, 0)))
+    if (strip < 0 || strip >= STRIP_COUNT)
+      return 0;
+    int idx = GetSendIndex(track, GetSelectedTrack(0, 0));
+    if (idx < 0 || *(int*)parm2 != GetSurfaceSendIndex(track, idx))
       return 0;
     if (call == CSURF_EXT_SETSENDVOLUME)
       ShowVolume(strip, *(double*)parm3);

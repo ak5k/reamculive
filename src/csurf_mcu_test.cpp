@@ -1360,6 +1360,41 @@ TEST_F(Surface, FlipPutsSendPansOnTheFaders)
   EXPECT_NEAR(0.001, Track(0)->sends[0].volume, 1e-6);
 }
 
+TEST_F(Surface, SendsWorkOnTracksWithHardwareOutputs)
+{
+  StartOneUnit();
+  Track(0)->hardwareOutputCount = 2;
+  AddSend(0, 20, 0.5); // panned 0.25 to the right
+  Track(20)->isSelected = true;
+  Button(0, 0x29);
+  Fader(0, 0, 0);
+  EXPECT_NEAR(0.001, Track(0)->sends[0].volume, 1e-6);
+  Receive(0, {0xb0, 0x10, 0x01});
+  EXPECT_GT(Track(0)->sends[0].pan, 0.25);
+
+  // changes made in REAPER, first to a hardware output
+  fakeReaper.now += 1.;
+  TakeOutput(0);
+  int index = 0;
+  double volume = pow(10., 12. / 20.);
+  units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ(-1, LastFader(TakeOutput(0), 0));
+  index = 2;
+  units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ(16383, LastFader(TakeOutput(0), 0));
+
+  Button(0, 0x32);
+  Fader(0, 0, 0);
+  EXPECT_EQ(1., Track(0)->sends[0].pan);
+  volume = Track(0)->sends[0].volume;
+  Receive(0, {0xb0, 0x10, 0x01});
+  EXPECT_GT(Track(0)->sends[0].volume, volume);
+}
+
 TEST_F(Surface, FlipStaysOnWhenTheModeChanges)
 {
   StartOneUnit();
