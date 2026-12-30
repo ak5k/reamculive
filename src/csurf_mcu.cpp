@@ -379,22 +379,30 @@ static void GetShortEffectName(MediaTrack* track, int effect, char name[TEXT_SIZ
 }
 
 // Returns the size of the words that all names start with, such as "Band 1 ",
-// or 0 when all names fit in a strip.
-static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE], int count)
+// or 0 when all names fit in a strip. Blank strips have an empty name.
+static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE])
 {
     bool areAllShort = true;
-    for (int i = 0; i < count; i++)
+    int count = 0;
+    const char* first = nullptr;
+    for (int i = 0; i < STRIP_COUNT; i++)
+    {
+        if (!names[i][0])
+            continue;
         areAllShort = areAllShort && strlen(names[i]) < STRIP_TEXT_SIZE;
+        if (count++ == 0)
+            first = names[i];
+    }
     if (count < 2 || areAllShort)
         return 0;
 
     int size = 0;
-    for (int i = 0; names[0][i]; i++)
+    for (int i = 0; first[i]; i++)
     {
-        for (int k = 1; k < count; k++)
-            if (names[k][i] != names[0][i])
+        for (int k = 0; k < STRIP_COUNT; k++)
+            if (names[k][0] && names[k][i] != first[i])
                 return size;
-        if (names[0][i] == ' ')
+        if (first[i] == ' ')
             size = i + 1;
     }
     return size;
@@ -2329,7 +2337,6 @@ void CSurf_MCULive::RunStripTexts()
     }
 
     char names[STRIP_COUNT][TEXT_SIZE] = {};
-    int nameCount = 0;
     for (int i = 0; i < STRIP_COUNT; i++)
     {
         Target target = GetTarget(CONTROL_ENCODER, i);
@@ -2337,18 +2344,15 @@ void CSurf_MCULive::RunStripTexts()
         GetTargetText(&target, text);
         WriteStripText(1, i, text, isStale);
         if (target.type == TARGET_PARAMETER)
-        {
             TrackFX_GetParamName(target.track, target.effect, target.parameter, names[i], TEXT_SIZE);
-            nameCount = i + 1;
-        }
         else if (target.type == TARGET_EQ)
             GetEqControlName(&target.eq, names[i]);
     }
     if (m_mode != MODE_PLUGIN)
         return;
-    int sharedSize = GetSharedWordsSize(names, nameCount);
+    int sharedSize = IsEqShown() ? 0 : GetSharedWordsSize(names);
     for (int i = 0; i < STRIP_COUNT; i++)
-        WriteStripText(0, i, i < nameCount ? names[i] + sharedSize : names[i], isStale);
+        WriteStripText(0, i, names[i][0] ? names[i] + sharedSize : "", isStale);
 }
 
 void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool isStale)

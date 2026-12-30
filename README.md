@@ -105,7 +105,7 @@ reaper.MCULive_SetFXMapping(ident, 1, 8, 1) -- V-Pot number 8: parameter 1
 * `control` is 0 for a fader and 1 for a V-Pot. `number` is 0 to 63 and goes on over the pages of eight, so 8 is the first strip of page 2.
 * `parameter` is REAPER's parameter number, which counts from 0. -1 clears the mapping and brings the default back.
 * A control without a mapping keeps its default parameter, so a parameter can be on more than one control.
-* The page buttons and Bank go up to the page of the highest mapped number, also when the plug-in has fewer parameters. Controls there without a mapping are blank. When a script clears the mapping that the shown page was there for, the unit goes to the last page that is left.
+* Rec arm, Bank, Marker and Nudge go up to the page of the highest mapped number, also when the plug-in has fewer parameters. Controls there without a mapping are blank. When a script clears the mapping that the shown page was there for, the unit goes to the last page that is left.
 * When the plug-in doesn't have a mapped parameter, such as after an update, its V-Pot is blank and its fader does nothing. The mapping is kept.
 * The [EQs](#eqs) keep their own layout and can't be mapped.
 * When the fader and the V-Pot of a strip have different parameters, the display and the monitor show only the V-Pot's name.

@@ -3459,7 +3459,7 @@ TEST_F(MappingMode, AParameterThatThePluginLostLeavesTheStripBlank)
     api.setFxMapping(JS_COMPRESSOR, ENCODER, 0, 8);
     api.setFxMapping(JS_COMPRESSOR, FADER, 1, 1000);
     Wait(1.);
-    Wait(1.);
+    Wait(1.); // the motors go once a value has stayed the same
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ("P9     P2     ", GetDisplay(0).substr(0, 14));
     EXPECT_EQ("0.50", GetFaderText(0, 0));
@@ -3484,6 +3484,32 @@ TEST_F(MappingMode, AParameterThatThePluginLostLeavesTheStripBlank)
     Wait(1.);
     EXPECT_EQ(0, LastFader(TakeOutput(0), 0)) << "goes back down";
     EXPECT_EQ(8, api.getFxMapping(JS_COMPRESSOR, FADER, 0)) << "the mapping is kept";
+}
+
+TEST_F(MappingMode, SharedWordsAreLeftOutAlsoBetweenBlankStrips)
+{
+    StartMappingMode();
+    Parameter(0, 0, 0)->name = "Band 1 Frequency";
+    Parameter(0, 0, 1)->name = "Band 1 Gain";
+    api.setFxMapping(COMPRESSOR, ENCODER, 33, 0);
+    api.setFxMapping(COMPRESSOR, ENCODER, 35, 1);
+    Run();
+    Button(0, 0x04);
+    EXPECT_EQ("Freque ", GetStripText(0, 0, 1));
+    EXPECT_EQ("       ", GetStripText(0, 0, 2));
+    EXPECT_EQ("Gain   ", GetStripText(0, 0, 3));
+}
+
+TEST_F(MappingMode, APageIsLeftWhenThePluginLosesItsParameters)
+{
+    StartMappingMode();
+    Button(0, 0x19); // the JSFX with 9 parameters
+    Button(0, 0x01);
+    TakeOutput(0);
+    Track(0)->effects[1].parameters.pop_back();
+    Wait(1.);
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x00));
+    EXPECT_EQ("P1     ", GetStripText(0, 0, 0));
 }
 
 TEST_F(MappingMode, AnEffectThatComesBackOnlineHasItsMapping)
@@ -3944,14 +3970,14 @@ TEST_F(EqMode, EqsRefuseMappings)
 TEST_F(EqMode, SavedMappingsDoNotChangeTheLayout)
 {
     StartWithEqs();
-    ReaMCULive::ParameterMapping mapping = {};
-    memset(&mapping, 0xff, sizeof(mapping));
-    mapping.parameters[FADER][0] = 0;
-    mapping.parameters[ENCODER][0] = 2;
-    mapping.parameters[ENCODER][8 * 8 - 1] = 2; // on a page that ReaEQ has no band for
     const FakeEffect eqs[] = {MakeReaEq(), MakeProQ4(), MakeReEq2()};
     for (const FakeEffect& eq : eqs)
     {
+        ReaMCULive::ParameterMapping mapping = {};
+        LoadMapping(&mapping, eq.identifier.c_str()); // has none yet
+        mapping.parameters[FADER][0] = 0;
+        mapping.parameters[ENCODER][0] = 2;
+        mapping.parameters[ENCODER][63] = 2; // on a page that ReaEQ has no band for
         SaveMapping(&mapping, eq.identifier.c_str());
         EXPECT_EQ(-2, api.getFxMapping(eq.identifier.c_str(), FADER, 0));
     }
