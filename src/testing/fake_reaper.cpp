@@ -139,8 +139,17 @@ struct FakeOutput : midi_Output
     }
 };
 
+// Windows still holds a port for a while after it was closed.
+static bool IsPortBusy()
+{
+    fakeReaper.portTryCount++;
+    return fakeReaper.busyPortCount > 0 && fakeReaper.busyPortCount--;
+}
+
 static midi_Input* FakeCreateMIDIInput(int device)
 {
+    if (IsPortBusy())
+        return nullptr;
     FakeInput* input = new FakeInput();
     input->device = device;
     return input;
@@ -148,6 +157,8 @@ static midi_Input* FakeCreateMIDIInput(int device)
 
 static midi_Output* FakeCreateMIDIOutput(int device, bool, int*)
 {
+    if (IsPortBusy())
+        return nullptr;
     FakeOutput* output = new FakeOutput();
     fakeReaper.wires[device].reset(new FakeWire());
     output->wire = fakeReaper.wires[device].get();

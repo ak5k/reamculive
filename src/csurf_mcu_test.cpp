@@ -954,6 +954,44 @@ TEST_F(Surface, MotorSettingIsPartOfTheConfiguration)
     }
 }
 
+// REAPER closes the surface and creates it again at once when a setting changes.
+TEST_F(Surface, ANewSettingWaitsUntilThePortsAreFree)
+{
+    StartOneUnit();
+    delete units[0];
+    fakeReaper.busyPortCount = 7;
+    int errors = 0;
+    units[0] = ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 8", &errors);
+    fakeReaper.surfaces = units;
+    EXPECT_EQ(0, errors);
+    Button(0, 0x10);
+    EXPECT_TRUE(Track(0)->isMuted) << "the input works";
+    EXPECT_FALSE(TakeOutput(0).empty()) << "the output works";
+}
+
+TEST_F(Surface, APortThatStaysBusyIsReported)
+{
+    StartOneUnit();
+    delete units[0];
+    fakeReaper.busyPortCount = 1000000;
+    int errors = 0;
+    units[0] = ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", &errors);
+    EXPECT_EQ(3, errors);
+}
+
+TEST_F(Surface, AMissingUnitIsReportedAtOnce)
+{
+    StartOneUnit();
+    delete units[0];
+    fakeReaper.now += 60.;
+    fakeReaper.busyPortCount = 1000000;
+    fakeReaper.portTryCount = 0;
+    int errors = 0;
+    units[0] = ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", &errors);
+    EXPECT_EQ(3, errors);
+    EXPECT_EQ(2, fakeReaper.portTryCount);
+}
+
 TEST_F(Surface, WithoutMotorsNothingInReaperMovesAFader)
 {
     Start({NO_MOTORS}, 12);

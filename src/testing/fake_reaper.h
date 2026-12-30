@@ -104,6 +104,8 @@ struct FakeReaper
     std::vector<std::string> undoPoints;
     double automationGain = 1.; // of the volumes that REAPER shows
 
+    int busyPortCount = 0; // tries to open a MIDI port that fail
+    int portTryCount = 0;
     std::map<int, std::unique_ptr<FakeWire>> wires; // by output device
     std::map<int, std::vector<Bytes>> pendingInput; // by input device
 };

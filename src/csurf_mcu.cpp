@@ -13,12 +13,14 @@
 #include "threaded_midi_output.h"
 
 #include <algorithm>
+#include <chrono>
 #include <ctype.h>
 #include <math.h>
 #include <memory>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <thread>
 #include <vector>
 
 #include <reaper_plugin_functions.h>
@@ -67,6 +69,11 @@
 // The EQ to insert, from 0 for EQ_REAEQ
 #define CONFIG_EQ_SHIFT 5
 #define CONFIG_EQ_MASK  3
+
+// Windows holds a MIDI port for about a second after it was closed, but a new
+// setting makes REAPER open it again at once.
+#define PORT_RELEASE_MS 3000
+#define PORT_RETRY_MS   50
 
 #define DOUBLE_CLICK_SECONDS         0.250
 #define FAKE_TOUCH_SECONDS           3.0
@@ -150,6 +157,9 @@ static bool g_is_refresh_needed = false;
 
 // Until then the motors of all units move without a delay.
 static double g_motors_follow_until = 0;
+
+// When a surface last closed its MIDI ports
+static double g_ports_closed_time = -PORT_RELEASE_MS / 1000.;
 
 // The track that the master fader controls, or null for the master track
 static MediaTrack* g_output_track = nullptr;
@@ -1466,11 +1476,15 @@ public:
         m_inbox.reset(new MidiInbox());
         ClearInbox(m_inbox.get());
 
-        // create midi hardware access
-        if (m_midi_in_dev >= 0)
-            m_midiin = CreateMIDIInput(m_midi_in_dev);
-        if (m_midi_out_dev >= 0)
-            m_midiout = ThreadedMidiOutput::Create(CreateMIDIOutput(m_midi_out_dev, false, NULL));
+        // Waits only for ports that were just closed, so that a unit that is not
+        // connected doesn't hold up REAPER.
+        bool isReopening = time_precise() - g_ports_closed_time < PORT_RELEASE_MS / 1000.;
+        bool areOpen = OpenPorts();
+        for (int waitedMs = 0; !areOpen && isReopening && waitedMs < PORT_RELEASE_MS; waitedMs += PORT_RETRY_MS)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(PORT_RETRY_MS));
+            areOpen = OpenPorts();
+        }
         if (errStats)
         {
             if (m_midi_in_dev >= 0 && !m_midiin)
@@ -1542,8 +1556,20 @@ public:
         return m_configtmp;
     }
 
+    // Opens the ports that are not open yet. Returns whether all are.
+    bool OpenPorts()
+    {
+        if (m_midi_in_dev >= 0 && !m_midiin)
+            m_midiin = CreateMIDIInput(m_midi_in_dev);
+        if (m_midi_out_dev >= 0 && !m_midiout)
+            m_midiout = ThreadedMidiOutput::Create(CreateMIDIOutput(m_midi_out_dev, false, NULL));
+        return (m_midi_in_dev < 0 || m_midiin) && (m_midi_out_dev < 0 || m_midiout);
+    }
+
     void CloseNoReset() override
     {
+        if (m_midiin || m_midiout)
+            g_ports_closed_time = time_precise();
         m_midiout.reset();
         if (m_midiin)
             m_midiin->Destroy();
