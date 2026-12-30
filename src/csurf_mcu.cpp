@@ -268,7 +268,6 @@ public:
   int m_page = -1; // lit page button
   int m_mode = MODE_TRACK;
   int m_modemask = 1 << (MODE_TRACK - 1);
-  int m_flipflags = 1 << (MODE_TRACK - 1); // modes that allow flip
   bool m_flipmode = false;
   bool m_is_split = false;
 
@@ -387,12 +386,12 @@ public:
 
     if (!m_is_mcuex)
     {
-      SendButton(0x32, m_flipmode ? 1 : 0);
       SendButton(0x33, 0x7f); // follows the mixer, not the track panel
       SendButton(0x64, 0);
       SendButton(0x65, 0);
       SendBankNumber(g_allmcus_bank_offset);
     }
+    UpdateModeLeds();
     UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
     for (int strip = 0; strip < STRIP_COUNT; strip++)
       SetMeterMode(strip);
@@ -599,8 +598,6 @@ public:
       mcu->m_mode = GetLowestMode(
         mcu->m_is_split ? splitModes : modemask & g_mode_is_global);
       mcu->UpdateModeLeds();
-      if (mcu->m_flipmode && !(mcu->m_flipflags & 1 << (mcu->m_mode - 1)))
-        mcu->SetFlip(false);
     }
 
     CSurf_ResetAllCachedVolPanStates();
@@ -613,21 +610,17 @@ public:
       return;
     for (int mode = MODE_TRACK; mode <= MODE_SENDS; mode++)
       SendButton(0x28 + mode - 1, m_modemask & 1 << (mode - 1) ? 1 : 0);
-  }
-
-  void SetFlip(bool isFlipped)
-  {
-    m_flipmode = isFlipped;
-    if (m_midiout && m_is_default)
-      SendButton(0x32, m_flipmode ? 1 : 0);
-    CSurf_ResetAllCachedVolPanStates();
-    g_is_refresh_needed = true;
+    SendButton(0x5b, m_modemask & 1 << (MODE_SENDS - 1) ? 1 : 0);
+    SendButton(0x32, m_flipmode ? 1 : 0);
+    SendButton(0x5d, m_flipmode ? 1 : 0);
   }
 
   void OnFlip()
   {
-    if (m_flipmode || m_flipflags & m_modemask)
-      SetFlip(!m_flipmode);
+    m_flipmode = !m_flipmode;
+    UpdateModeLeds();
+    CSurf_ResetAllCachedVolPanStates();
+    g_is_refresh_needed = true;
   }
 
   static void SetBit(int* states, int bit, bool isSet)
@@ -713,9 +706,12 @@ public:
     }
     else if (button == 0x28 || button == 0x29)
       OnModeSet(button - 0x28 + MODE_TRACK);
-    else if (button >= 0x2e && button <= 0x31)
+    else if (button == 0x5b) // rewind
+      OnModeSet(MODE_SENDS);
+    else if ((button >= 0x2e && button <= 0x31) || button == 0x54 ||
+             button == 0x55) // marker and nudge are for units without banks
       OnBankChannel(button & 1);
-    else if (button == 0x32)
+    else if (button == 0x32 || button == 0x5d) // flip and stop
       OnFlip();
     else if (button == 0x5e)
       Main_OnCommand(1134, 0); // play : tap tempo
@@ -763,7 +759,9 @@ public:
       m_meter_db[i] = -2 * VU_BOTTOM;
     for (int i = 0; i < BUTTON_COUNT; i++)
     {
-      m_buttons_passthrough[i] = i > 0x32;
+      // Marker, nudge, and rewind to record have default functions.
+      bool isTransport = i == 0x54 || i == 0x55 || (i >= 0x5b && i <= 0x5f);
+      m_buttons_passthrough[i] = i > 0x32 && !isTransport;
       m_press_only_buttons[i] = true;
     }
 
@@ -1056,15 +1054,6 @@ public:
     }
     else if (id >= 0)
       SendButton(0x08 + id, solo ? 1 : 0); // blink
-  }
-
-  void SetPlayState(bool play, bool pause, bool rec) override
-  {
-    if (!m_is_default || !m_midiout || m_is_mcuex)
-      return;
-    SendButton(0x5f, rec ? 0x7f : 0);
-    SendButton(0x5e, play || pause ? 0x7f : 0);
-    SendButton(0x5d, !play ? 0x7f : 0);
   }
 
   void SetTrackTitle(MediaTrack* trackid, const char* title) override
@@ -1563,7 +1552,8 @@ static const char* defstring_Map =
   "tracks\". " //
   "Or remap button to another button if your MCU button layout doesnt play "
   "nicely with default MCULive mappings. "
-  "By default 0x00 .. 0x1f, 0x28, 0x29 and 0x2e .. 0x32 are in use. A command "
+  "By default 0x00 .. 0x1f, 0x28, 0x29, 0x2e .. 0x32, 0x54, 0x55 and 0x5b .. "
+  "0x5f are in use, though 0x5c and 0x5f do nothing yet. A command "
   "replaces the default function of a button, and command 0 brings it back. "
   "Button numbers are second column (prefixed with 0x) e.g. '90 5e' 0x5e for "
   "'transport : play', roughly. \n"
@@ -1692,8 +1682,8 @@ static const char* defstring_SetButtonPassthrough =
   "device,button,isSet\0"
   "Set button as MIDI passthrough, which can trigger actions in REAPER's "
   "action "
-  "list. By default buttons from 0x33 are set. A command from MCULive_Map "
-  "takes "
+  "list. By default buttons from 0x33 are set, except 0x54, 0x55 and 0x5b .. "
+  "0x5f, which have default functions. A command from MCULive_Map takes "
   "priority.";
 
 static int SetButtonPassthrough(int device, int button, bool isSet)

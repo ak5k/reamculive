@@ -1,6 +1,6 @@
 # Live layout and Plug-in mode
 
-Plan for giving the transport buttons live functions, a small window that shows what the unit controls, support for faders without motors, a mode that controls effects, and a layout for EQs. Nothing here is built yet. All steps go into one release, so that users have to adapt only once.
+Plan for giving the transport buttons live functions, a small window that shows what the unit controls, support for faders without motors, a mode that controls effects, and a layout for EQs. Steps marked "(done)" are built. All steps go into one release, so that users have to adapt only once.
 
 ## Goals
 
@@ -15,7 +15,7 @@ Not goals: play, stop and record on the unit, mixing while in Plug-in mode, and 
 | Mode | Buttons | Status |
 | --- | --- | --- |
 | Track | Track `0x28`, or press the current mode again | Exists |
-| Sends | Send `0x29`, Rewind `0x5b` | Exists, Rewind is new |
+| Sends | Send `0x29`, Rewind `0x5b` | Exists |
 | Plug-in | Plug-in `0x2b`, Forward `0x5c` | New |
 | EQ | EQ `0x2c`, Record `0x5f` | New; Plug-in mode on the first EQ of the track |
 
@@ -42,7 +42,7 @@ What common low-cost units send in their Mackie mode. "Shift" means that it take
 
 Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-content/uploads/2023/02/Behringer_X-TOUCH-COMPACT_QSG_WW.pdf), [Platform M+](https://img.audiomania.ru/data/icon_platformm.pdf) and [nanoKONTROL2](https://www.korg.com/us/support/download/product/0/159/), a [report on its Select messages](https://www.forum.rme-audio.de/viewtopic.php?id=28952), [Ardour's page on the BCF2000](https://manual.ardour.org/using-control-surfaces/mackie-control-protocol/behringer-devices-in-mackielogic-control-mode/), and the note numbers in the [Mixxx mapping for the SMC-Mixer](https://github.com/mixxxdj/mixxx/blob/main/res/controllers/MVave-SMC-Mixer.midi.xml) and in [ipymidicontrols for the X-Touch Mini](https://github.com/jupyter-widgets/midicontrols/blob/master/src/xtouchmini/xtouchmini.ts).
 
-## Step 1: transport buttons
+## Step 1: transport buttons (done)
 
 | Button | Number | Function | Light |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-conten
 - The lights no longer show REAPER's play state.
 - By default these buttons are no longer passed to the action list. `MCULive_SetButtonPassthrough` and `MCULive_Map` still override them, so handle them as default functions and not as remaps, which are applied first.
 - The jog wheel does not change.
-- Flip also works in Sends mode on a single unit, which it does not today: send levels on the V-Pots and send pans on the faders.
+- Flip also works in Sends mode on a single unit: send levels on the V-Pots and send pans on the faders. It stays on when the mode changes.
 - This is a breaking change: actions assigned to these buttons stop working.
 
 ## Step 2: monitor window

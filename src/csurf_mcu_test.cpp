@@ -488,10 +488,10 @@ TEST_F(Surface, HeldModifiersChangeThePassedMessage)
   StartOneUnit();
   Button(0, 0x46, PRESS);
   fakeReaper.actionEvents.clear();
-  Button(0, 0x5b);
+  Button(0, 0x56);
   Button(0, 0x46, RELEASE);
-  Button(0, 0x5b);
-  EXPECT_EQ((std::vector<Bytes>{{0xbe, 0x5b, 0}, {0xbf, 0x5b, 0}}),
+  Button(0, 0x56);
+  EXPECT_EQ((std::vector<Bytes>{{0xbe, 0x56, 0}, {0xbf, 0x56, 0}}),
             fakeReaper.actionEvents);
 }
 
@@ -844,6 +844,128 @@ TEST_F(Surface, SeveralChangesInOneRunRefreshOnce)
   EXPECT_EQ(1, fakeReaper.refreshCount);
 }
 
+// Transport buttons
+
+TEST_F(Surface, TransportButtonsHaveLiveFunctions)
+{
+  StartOneUnit();
+  AddSend(0, 20, 0.5);
+  Track(20)->isSelected = true;
+
+  Button(0, 0x5e);
+  EXPECT_EQ(std::vector<int>{1134}, fakeReaper.commands) << "tap tempo";
+  Button(0, 0x55);
+  Fader(0, 0, 0);
+  EXPECT_NEAR(0.001, Track(8)->volume, 1e-6) << "bank right";
+  Button(0, 0x54);
+  Fader(0, 1, 0);
+  EXPECT_NEAR(0.001, Track(1)->volume, 1e-6) << "bank left";
+  Button(0, 0x5d);
+  Fader(0, 0, 0);
+  EXPECT_EQ(1., Track(0)->pan) << "flip";
+  Button(0, 0x5d);
+  Button(0, 0x5b);
+  Fader(0, 0, 0);
+  EXPECT_NEAR(0.001, Track(0)->sends[0].volume, 1e-6) << "sends";
+  EXPECT_EQ(1., Track(0)->volume);
+  Button(0, 0x5b);
+  Fader(0, 0, 0);
+  EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "back to tracks";
+}
+
+TEST_F(Surface, TransportButtonsAreNotPassedToActions)
+{
+  StartOneUnit();
+  const int buttons[] = {0x54, 0x55, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f};
+  for (int button : buttons)
+    Button(0, button);
+  EXPECT_EQ(std::vector<Bytes>(), fakeReaper.actionEvents);
+  Button(0, 0x56); // cycle
+  EXPECT_EQ((std::vector<Bytes>{{0xbf, 0x56, 0}}), fakeReaper.actionEvents);
+}
+
+TEST_F(Surface, TransportLightsFollowTheModeAndFlip)
+{
+  StartOneUnit();
+  Button(0, 0x29); // the dedicated button
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x29));
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x5b));
+  Button(0, 0x5b);
+  messages = TakeOutput(0);
+  EXPECT_EQ(0, LastValue(messages, 0x90, 0x29));
+  EXPECT_EQ(0, LastValue(messages, 0x90, 0x5b));
+
+  Button(0, 0x32);
+  messages = TakeOutput(0);
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x32));
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x5d));
+  Button(0, 0x5d);
+  messages = TakeOutput(0);
+  EXPECT_EQ(0, LastValue(messages, 0x90, 0x32));
+  EXPECT_EQ(0, LastValue(messages, 0x90, 0x5d));
+}
+
+TEST_F(Surface, TransportLightsIgnoreThePlayState)
+{
+  StartOneUnit();
+  units[0]->SetPlayState(true, false, true);
+  units[0]->SetPlayState(false, false, false);
+  EXPECT_EQ(std::vector<Bytes>(), TakeOutput(0));
+}
+
+TEST_F(Surface, ResetUnitsGetTheirLightsBack)
+{
+  StartTwoUnits();
+  Button(0, 0x5b);
+  Button(1, 0x5d);
+  TakeOutput(0);
+  TakeOutput(1);
+  Bytes connectionQuery = {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7};
+  for (int unit = 0; unit < 2; unit++)
+  {
+    Receive(unit, connectionQuery);
+    std::vector<Bytes> messages = TakeOutput(unit);
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x28)) << unit;
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x29)) << unit;
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x5b)) << unit;
+    EXPECT_EQ(unit, LastValue(messages, 0x90, 0x32))
+      << "only unit 1 is flipped";
+    EXPECT_EQ(unit, LastValue(messages, 0x90, 0x5d))
+      << "only unit 1 is flipped";
+  }
+}
+
+TEST_F(Surface, ScriptsCanReplaceTransportButtons)
+{
+  StartOneUnit();
+  const int buttons[] = {0x54, 0x55, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f};
+  for (int i = 0; i < 7; i++)
+  {
+    int button = buttons[i];
+    fakeReaper.actionEvents.clear();
+    fakeReaper.commands.clear();
+    TakeOutput(0);
+    api.setButtonPassthrough(0, button, true);
+    Button(0, button);
+    EXPECT_EQ((std::vector<Bytes>{{0xbf, (unsigned char)button, 0}}),
+              fakeReaper.actionEvents);
+    api.map(0, button, 40340, false);
+    Button(0, button);
+    EXPECT_EQ(std::vector<int>{40340}, fakeReaper.commands);
+    EXPECT_EQ(1u, fakeReaper.actionEvents.size());
+    api.map(0, button, 0, false);
+    api.map(0, button, 0x10 + i, true);
+    Button(0, button);
+    EXPECT_TRUE(Track(i)->isMuted);
+    EXPECT_EQ(1u, fakeReaper.actionEvents.size());
+
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x29)) << "the mode stays";
+    EXPECT_EQ(-1, LastValue(messages, 0x90, 0x32)) << "flip stays";
+  }
+}
+
 // Sends and split
 
 TEST_F(Surface, SendButtonPutsSendsOnTheFaders)
@@ -866,6 +988,62 @@ TEST_F(Surface, SendButtonPutsSendsOnTheFaders)
   Button(0, 0x28);
   Fader(0, 0, 0);
   EXPECT_NEAR(0.001, Track(0)->volume, 1e-6);
+}
+
+TEST_F(Surface, FlipPutsSendPansOnTheFaders)
+{
+  StartOneUnit();
+  AddSend(0, 20, 0.5); // panned 0.25 to the right
+  Track(20)->isSelected = true;
+  Button(0, 0x29);
+  TakeOutput(0);
+  Button(0, 0x32);
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x32));
+  EXPECT_EQ(6144, LastFader(messages, 0)) << "3/8 of the range";
+  EXPECT_EQ(9, LastValue(messages, 0xb0, 0x30)) << "3/4 of 11 steps";
+
+  Fader(0, 0, 0);
+  EXPECT_EQ(1., Track(0)->sends[0].pan);
+  EXPECT_EQ(0.5, Track(0)->sends[0].volume);
+  Receive(0, {0xb0, 0x10, 0x01});
+  EXPECT_GT(Track(0)->sends[0].volume, 0.5);
+  EXPECT_EQ(1., Track(0)->sends[0].pan);
+  EXPECT_EQ(1., Track(0)->volume);
+  EXPECT_EQ(0., Track(0)->pan);
+
+  // changes made in REAPER
+  int index = 0;
+  double pan = -1.;
+  double volume = 0.001;
+  TakeOutput(0);
+  units[0]->Extended(CSURF_EXT_SETSENDPAN, GetFakeTrack(0), &index, &pan);
+  units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
+  fakeReaper.now += 1.;
+  Run();
+  messages = TakeOutput(0);
+  EXPECT_EQ(16383, LastFader(messages, 0));
+  EXPECT_EQ(1, LastValue(messages, 0xb0, 0x30));
+
+  Button(0, 0x32);
+  Fader(0, 0, 0);
+  EXPECT_NEAR(0.001, Track(0)->sends[0].volume, 1e-6);
+}
+
+TEST_F(Surface, FlipStaysOnWhenTheModeChanges)
+{
+  StartOneUnit();
+  AddSend(0, 20, 0.5);
+  Track(20)->isSelected = true;
+  Button(0, 0x5d);
+  Button(0, 0x5b);
+  EXPECT_EQ(1, LastValue(TakeOutput(0), 0x90, 0x5d));
+  Fader(0, 0, 0);
+  EXPECT_EQ(1., Track(0)->sends[0].pan);
+  Button(0, 0x5b);
+  EXPECT_EQ(1, LastValue(TakeOutput(0), 0x90, 0x5d));
+  Fader(0, 0, 0);
+  EXPECT_EQ(1., Track(0)->pan);
 }
 
 TEST_F(Surface, SendsFollowTheSelectedTrack)
@@ -921,6 +1099,27 @@ TEST_F(Surface, SplitPutsSendsOnTheLastUnitOnly)
   Button(0, 0x29); // ends the split
   Fader(1, 0, 0);
   EXPECT_NEAR(0.001, Track(8)->volume, 1e-6);
+}
+
+TEST_F(Surface, FlipInASplitStaysOnItsUnit)
+{
+  StartTwoUnits();
+  AddSend(0, 20, 0.5);
+  Track(20)->isSelected = true;
+  Button(0, 0x29);
+  Button(1, 0x32);
+  Fader(1, 0, 0);
+  EXPECT_EQ(1., Track(0)->sends[0].pan);
+  EXPECT_EQ(0.5, Track(0)->sends[0].volume);
+  Fader(0, 0, 0);
+  EXPECT_NEAR(0.001, Track(0)->volume, 1e-6);
+
+  Button(1, 0x32);
+  Fader(1, 0, 0);
+  EXPECT_NEAR(0.001, Track(0)->sends[0].volume, 1e-6);
+  Button(0, 0x32);
+  Fader(0, 0, 0);
+  EXPECT_EQ(1., Track(0)->pan);
 }
 
 TEST_F(Surface, SplitKeepsTheConfigurationAndTheDeviceNumbers)

@@ -35,11 +35,19 @@
 | Solo | Toggle solo; double press solos only this track |
 | Mute | Toggle mute, or the send to the selected track in sends mode |
 | Select | Select only this track; double press clears the selection |
-| Track, Send | Faders control the tracks, or the sends to the selected track |
+| Track | Faders control the tracks |
+| Send, Rewind | Faders control the sends to the selected track; press again for the tracks |
 | Bank and Channel left, right | Move by all the faders |
-| Flip | Swap faders and V-Pots |
+| Marker, Nudge | Bank left, right |
+| Flip, Stop | Swap faders and V-Pots, also for sends |
+| Play | Tap tempo |
+| Forward, Record | Nothing yet |
 
-Pushing a V-Pot does nothing. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, Play is tap tempo and the arrow buttons scroll.
+The transport buttons have these functions because small units often lack the other ones. The Rewind light shows that sends are on, and the Stop light shows flip. No light shows whether REAPER plays or records.
+
+Pushing a V-Pot does nothing. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, the arrow buttons scroll.
+
+To assign an action to a button with a function, such as Play, a script can pass it to the action list with `MCULive_SetButtonPassthrough`, or give it a command with `MCULive_Map`.
 
 ### Motor delay
 
