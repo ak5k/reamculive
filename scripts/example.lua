@@ -1,38 +1,59 @@
-devices = reaper.MCULive_GetDevice(-1,0)
-for devId = 0, devices -1 do
+-- Reads buttons, encoders and faders from every MCULive device and shows them in
+-- REAPER's console. Close the console and terminate the script to stop it.
+-- Devices are added in Preferences > Control/OSC/web, as "MCU Live".
+
+local device_count = reaper.MCULive_GetDevice(-1, 0)
+
+for device = 0, device_count - 1 do
   -- disable built-in stuff
-  reaper.MCULive_SetDefault(devId, false)
+  reaper.MCULive_SetDefault(device, false)
   -- disable buttons passthrough as MIDI
-  for j = 0, 255 do reaper.MCULive_SetButtonPassthrough(devId, j, false) end
+  for button = 0, 127 do
+    reaper.MCULive_SetButtonPassthrough(device, button, false)
+  end
 end
 
-function f()
-    
-    -- for each device
-    for devId = 0, devices - 1 do
-      -- get size (or length, or number) of available MIDI messages in buffer/queue
-      size = reaper.MCULive_GetMIDIMessage(devId, -1)
-      
-      count = 0 -- count messages in current buffer, just for the sake of it
-      
-      -- here we pull MIDI messages from buffer until there are no more left
-      -- new MIDI buffer available at next defer cycle
-      while size > 0 do
-        size, status, data1, data2, frame_offset, msg = reaper.MCULive_GetMIDIMessage(devId, 0)
-        -- here-do-whatever
-        -- handle status, data1, data2, frame_offset
-        -- check msg for long message
-        -- e.g. reaper.ShowConsoleMsg(devId .. '\t' .. count .. '\t' .. frame_offset.. '\t' .. status .. '\t' .. data1 .. '\t' .. data2 .. '\n')
-        count = count + 1 -- increase counter
-      end
-      
-      -- send some messages to MIDI devices
-      reaper.MCULive_SendMIDIMessage(devId,0,0,0)
+local function show(device, text)
+  reaper.ShowConsoleMsg("device " .. device .. ": " .. text .. "\n")
+end
+
+local function handle(device, status, data1, data2, message)
+  if status == 0x90 then
+    show(device, string.format("button 0x%02x %s", data1, data2 > 0 and "pressed" or "released"))
+    -- light the button while it is held
+    reaper.MCULive_SetButtonValue(device, data1, data2)
+  elseif status == 0xb0 and data1 >= 0x10 and data1 < 0x18 then
+    -- bit 0x40 is the direction and the rest is the number of steps
+    local steps = data2 & 0x3f
+    if data2 & 0x40 ~= 0 then steps = -steps end
+    show(device, "encoder " .. data1 - 0x10 .. " turned by " .. steps)
+  elseif status >= 0xe0 and status < 0xf0 then
+    show(device, "fader " .. status - 0xe0 .. " moved to " .. (data1 | data2 << 7) / 16383)
+  elseif status == 0xf0 then
+    show(device, "SysEx message of " .. #message .. " bytes")
+  else -- from other MIDI controllers
+    show(device, string.format("message 0x%02x 0x%02x 0x%02x", status, data1, data2))
+  end
+end
+
+local function run()
+  for device = 0, device_count - 1 do
+    -- the messages since the last cycle
+    local size = reaper.MCULive_GetMIDIMessage(device, -1)
+    while size > 0 do
+      local status, data1, data2, frame_offset, message
+      size, status, data1, data2, frame_offset, message = reaper.MCULive_GetMIDIMessage(device, 0)
+      handle(device, status, data1, data2, message)
     end
-    reaper.defer(f)
+  end
+  reaper.defer(run)
 end
 
-f()
+local function restore()
+  for device = 0, device_count - 1 do
+    reaper.MCULive_SetDefault(device, true)
+  end
+end
 
-function x() end
-reaper.atexit(x)
+reaper.atexit(restore)
+run()

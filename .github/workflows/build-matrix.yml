@@ -1,0 +1,130 @@
+name: Build Matrix Reusable
+
+on:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        description: Optional git ref to checkout
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # The Linux plugins run on this Ubuntu version and newer.
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            container: ubuntu:20.04
+            arch: x86_64
+          - name: linux-i686
+            os: ubuntu-latest
+            container: ubuntu:20.04
+            arch: i686
+            cross_compiler: g++-multilib
+            toolchain_prefix: i386-linux-gnu
+          - name: linux-armv7l
+            os: ubuntu-latest
+            container: ubuntu:20.04
+            arch: armv7l
+            cross_compiler: g++-arm-linux-gnueabihf
+            toolchain_prefix: arm-linux-gnueabihf
+          - name: linux-aarch64
+            os: ubuntu-26.04-arm
+            container: ubuntu:20.04
+            arch: aarch64
+          - name: windows-x64
+            os: windows-latest
+            arch: x64
+            cmake_args: -A x64
+          - name: windows-x86
+            os: windows-latest
+            arch: x86
+            cmake_args: -A Win32
+          - name: windows-arm64ec
+            os: windows-11-arm
+            arch: arm64ec
+            cmake_args: -A ARM64EC
+          - name: macos-x86_64
+            os: macos-latest
+            arch: x86_64
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          - name: macos-arm64
+            os: macos-latest
+            arch: arm64
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+    env:
+      # cmake/linux-cross.cmake reads both.
+      ARCH: ${{ matrix.arch }}
+      TOOLCHAIN_PREFIX: ${{ matrix.toolchain_prefix }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # Has to run before the checkout, which needs git to fetch the tags.
+      - name: Setup Linux container
+        if: matrix.container
+        run: |
+          set -euo pipefail
+
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl g++ git make ${{ matrix.cross_compiler }}
+          # Ubuntu 20.04's own CMake is too old.
+          curl -fsSL "https://github.com/Kitware/CMake/releases/download/v4.0.3/cmake-4.0.3-linux-$(uname -m).tar.gz" |
+            tar -xz -C /opt
+          echo "/opt/cmake-4.0.3-linux-$(uname -m)/bin" >> "$GITHUB_PATH"
+          # Another user owns the checkout, and CMake reads the version with git.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.checkout_ref }}
+          # CMake reads the version from the tags.
+          fetch-depth: 0
+
+      - name: Cache CMake deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/_deps
+          key: ${{ matrix.container || runner.os }}-${{ matrix.arch }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake') }}
+
+      - name: Configure
+        run: >-
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          ${{ matrix.cmake_args }}
+          ${{ matrix.cross_compiler && '-DCMAKE_TOOLCHAIN_FILE=cmake/linux-cross.cmake' || '' }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Check that the plugin runs on CPUs without AVX
+        if: matrix.name == 'linux-x86_64' || matrix.name == 'linux-i686'
+        run: |
+          set -euo pipefail
+          disassembly="$(objdump -d --no-show-raw-insn build/reaper_*.so)"
+          if grep -m 5 -E ':\s+v[a-z]' <<< "$disassembly"; then
+            echo "::error::The plugin contains AVX instructions, which crash REAPER on older CPUs."
+            exit 1
+          fi
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            build/reaper_*.so
+            build/reaper_*.dylib
+            build/Release/reaper_*.dll
+          if-no-files-found: error
