@@ -234,6 +234,26 @@ Seen in REAPER 7.86, and why it is built this way:
 - Undo keeps the pointers of the tracks and the IDs of the effects, so the unit stays on its effect.
 - REAPER can open the FX chain window when the selected track changes. It opens a moment after the unit has chosen its effect. When the arrange view has the focus, the window can then show another effect than the unit until one of them is chosen. When the window has the focus, the unit follows it, which also ends EQ.
 
+## Step 7: parameter mappings
+
+The useful parameters of a plug-in are often far apart or on late pages. A user can put any parameter on a chosen V-Pot number and a chosen fader number, once per plug-in. Built so far: the API and its use in Plug-in mode.
+
+- `MCULive_SetFXMapping` maps a parameter or clears a mapping, and `MCULive_GetFXMapping` reads it. They take the `fx_ident` instead of a track and an effect, so that they also work for item effects.
+- A mapping is for all instances of the plug-in, in all projects and on all units. The formats of a plug-in, such as VST2 and VST3, have separate ones, as `fx_ident` is the path of its file.
+- The numbers are 0 to 63 and go on over the pages. V-Pots and faders are separate.
+- A control without a mapping keeps its default parameter.
+- A parameter is stored by its number. When an update of the plug-in changes the order, it has to be mapped again.
+- Each unit keeps the mapping of the shown effect loaded, as `Run()` must not allocate. It is loaded when another effect is shown, when the effect gets another number of parameters or comes back online, and when a script changes a mapping.
+- After a change by a script, the motors wait as for other changes in REAPER.
+
+Seen in REAPER 7.86, and why it is built this way:
+
+- `SetExtState` writes to `reaper-extstate.ini` at once. A key such as `C:\Program Files\Common Files\VST3\x.vst3<123` and a value with all 128 mappings, here 1259 characters, are the same after a restart. So are 400 such entries, keys of 4000 characters and values of 60000.
+- After a restart, a key is gone when it has a `=`, starts with `[` or `;`, or starts or ends with a space or a tab. A line break splits the entry. These characters become `_` in the key, so two plug-ins whose names differ only in them share a mapping. All other characters are kept, also `ä`, and `;`, `[` and `]` inside the key.
+- Keys that differ only in the case of A to Z are the same. This only matters on Linux, for files whose names differ only by that.
+- `GetExtState` returns an empty text for an entry that was deleted or never set.
+- `fx_ident` is `C:\Program Files\REAPER (x64)\Plugins\FX\reacomp.dll<1919247213` for ReaComp and `utility/volume` for a JSFX, and empty while the effect is offline.
+
 ## Tests
 
 Write these first, in `src/csurf_mcu_test.cpp`:
@@ -252,5 +272,7 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 6: an effect that gets the focus is shown, one that keeps it changes nothing after Select, and a touched fader delays the change.
 - Step 6: an effect on another track, a closed window, item, input and container effects, both API functions and neither of them, and the setting turned off.
 - Step 6: an open chain window follows the unit, and a closed one stays closed.
+- Step 7: a mapped V-Pot and fader, the default after clearing, a change while the effect is shown, other instances, plug-ins and units, and a restart.
+- Step 7: identifiers that an ini file can't hold, malformed saved text, and invalid arguments.
 
 Hardware checks are done once, on the X-Touch Compact, after all steps. They are not repeated on the BCF2000.

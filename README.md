@@ -58,7 +58,7 @@ The unit controls one effect. It starts with the first one on the selected track
 
 | Control | Function in plug-in mode |
 | --- | --- |
-| Faders and V-Pots 1 to 8 | The same eight parameters; V-Pots move them in small steps |
+| Faders and V-Pots 1 to 8 | The same eight parameters, unless a script has [mapped](#mapping-parameters) others; V-Pots move them in small steps |
 | Master fader | Master volume |
 | Select, or push a V-Pot | Choose one of the first eight effects; the light shows the current one |
 | Mute | Turn the effect on or off; the light shows that it is off |
@@ -86,6 +86,26 @@ Click or open the window of an effect in REAPER, or choose an effect in an FX ch
 * Clicking an effect never turns plug-in mode on. Effects on items, input effects and effects in containers are ignored.
 
 Turn off "Follow focused effect" in the settings of the control surface to stop both the unit and the FX chain window from following.
+
+#### Mapping parameters
+
+Without setup, V-Pot and fader N control parameter N, in the plug-in's own order. A script can put any parameter on another V-Pot or fader. A mapping is for every instance of the plug-in, in all projects and on all units, and REAPER keeps it after a restart.
+
+This puts the ratio of ReaComp on fader 1 of page 1 and on V-Pot 1 of page 2:
+
+```lua
+local _, ident = reaper.TrackFX_GetNamedConfigParm(track, fx, "fx_ident")
+reaper.MCULive_SetFXMapping(ident, 0, 0, 1) -- fader number 0: parameter 1
+reaper.MCULive_SetFXMapping(ident, 1, 8, 1) -- V-Pot number 8: parameter 1
+```
+
+* `MCULive_SetFXMapping(fxIdent, control, number, parameter)` maps a parameter. It returns false when `fxIdent` is empty, or when another argument is out of range.
+* `MCULive_GetFXMapping(fxIdent, control, number)` returns the mapped parameter, or -1 when nothing is mapped or an argument is invalid.
+* `fxIdent` is the plug-in's whole `fx_ident`. The VST2 and VST3 versions of a plug-in therefore have separate mappings, and moving a plug-in to another folder loses its mapping. REAPER doesn't tell the `fx_ident` of an effect that is offline.
+* `control` is 0 for a fader and 1 for a V-Pot. `number` is 0 to 63 and goes on over the pages of eight, so 8 is the first strip of page 2.
+* `parameter` is REAPER's parameter number, which counts from 0. -1 clears the mapping and brings the default back.
+* A control without a mapping keeps its default parameter, so a parameter can be on more than one control.
+* When the fader and the V-Pot of a strip have different parameters, the display and the monitor show only the V-Pot's name.
 
 ### EQs
 
@@ -169,6 +189,7 @@ MCULive_GetDevice
 MCULive_GetDisplay
 MCULive_GetEffectName
 MCULive_GetEncoderValue
+MCULive_GetFXMapping
 MCULive_GetFaderText
 MCULive_GetFaderValue
 MCULive_GetMIDIMessage
@@ -182,6 +203,7 @@ MCULive_SetButtonValue
 MCULive_SetDefault
 MCULive_SetDisplay
 MCULive_SetEncoderValue
+MCULive_SetFXMapping
 MCULive_SetFaderValue
 MCULive_SetMeterValue
 MCULive_SetOption
