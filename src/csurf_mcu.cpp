@@ -1078,7 +1078,9 @@ public:
         }
 
         int modemask = m_modemask;
-        if (modemask & bit)
+        if (mode == MODE_TRACK && (g_mode_is_global & bit)) // also ends a split
+            modemask = bit;
+        else if (modemask & bit)
             modemask &= ~bit;
         else if (g_mode_is_global & bit)
             modemask = (modemask & ~g_mode_is_global) | bit;

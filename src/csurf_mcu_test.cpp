@@ -2164,6 +2164,25 @@ TEST_F(PluginMode, OnlyTheLastUnitChangesMode)
     EXPECT_EQ(0.5, Value(0, 0, 1));
 }
 
+TEST_F(PluginMode, TrackButtonEndsASplit)
+{
+    StartTwoUnits();
+    AddEffects();
+    const int buttons[] = {0x29, PLUGIN};
+    for (int button : buttons)
+    {
+        SCOPED_TRACE(button);
+        Button(0, button);
+        Button(0, 0x28);
+        EXPECT_EQ(1, GetMode(1));
+        ExpectModeLights(0, 1, 0, 0);
+        ExpectModeLights(1, 1, 0, 0);
+        Track(8)->volume = 1.;
+        Fader(1, 0, 0);
+        EXPECT_NEAR(0.001, Track(8)->volume, 1e-6);
+    }
+}
+
 TEST_F(PluginMode, ButtonsGoToThePagesOfTheParameters)
 {
     StartPluginMode();
