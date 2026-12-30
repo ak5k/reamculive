@@ -196,6 +196,36 @@ Seen in REAPER 7.86, and why it is built this way:
 - ReEQ2 2.4 has 16 bands, all off at first, and the first one has 8 dB. The parameters are named `Filter1 Mode`, `Filter1 Frequency` and so on. REAPER shows frequency, Q and slope as plain numbers, such as 50.81, so the extension converts them with the scales in `ReEQ2.jsfx`. A dynamic range only works when `Filter1 Dynamic` is also on. The slope of its bells and shelves is not a parameter.
 - Parameters are found by name and not by number, as the numbers can change between versions.
 
+## Step 6: follow the focused effect
+
+In Plug-in mode, the unit shows the effect whose window the user clicks or opens in REAPER, and an open FX chain window shows the effect that the user chooses on the unit. The last thing that the user did wins.
+
+From REAPER to the unit:
+
+- The unit changes only when another effect gets the focus. Until then, Select, Channel and the EQ button work as before.
+- An effect on a track that is not selected is shown too, and the track selection stays as it is. Selecting another track afterwards shows an effect of that track, as before.
+- Closing a window changes nothing on the unit.
+- Plug-in mode starts with the effect that has the focus, or that the FX chain window shows, when it is on the selected track. Otherwise it starts with the first one. The same goes for changing tracks.
+- While a fader is touched, the unit waits with the change until it is released.
+- Clicking an effect never changes the mode of the unit, as the faders would stop being volumes.
+- After the EQ button, clicking another effect ends EQ, as Select does.
+- Effects on items, input effects and effects in containers are ignored.
+
+From the unit to REAPER:
+
+- When the FX chain window of the track is open, choosing an effect on the unit shows it there. A closed window stays closed. This must not count as a new focus and must not take the keyboard focus.
+
+Settings and display:
+
+- A checkbox, "Follow focused effect", is on by default, also for old configurations. It turns off both directions.
+- The monitor shows the track and the effect, such as `Kick: ReaComp`, as the effect can be on another track than the selected one. Scripts need one more function for this text.
+
+API:
+
+- `GetTouchedOrFocusedFX(1, ...)` gives the focused effect in REAPER 7 and later. `GetFocusedFX2` is deprecated since then, and is only used in older versions. Neither is required to load the extension: without both, the unit does not follow.
+- Both gave the same effect in REAPER 7.86, in chain and floating windows: at once after opening or changing an effect, still after focusing the arrange view or selecting another track, at the new index after reordering, and nothing after closing. This was tried with a script, and real clicks are still to be checked.
+- `TrackFX_GetChainVisible` tells which effect a chain window shows, and `TrackFX_Show` changes it.
+
 ## Tests
 
 Write these first, in `src/csurf_mcu_test.cpp`:
@@ -211,5 +241,8 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 5: moving a fader changes the gain of its band and chooses it, and does nothing on a cut or an unused band.
 - Step 5: an inserted EQ has the eight bands, and an EQ that is not installed inserts nothing and shows a message.
 - Step 5: each parameter of the three EQs, with fakes that have the names and ranges seen in REAPER.
+- Step 6: a newly focused effect is shown, the same one again changes nothing after Select, and a touched fader delays the change.
+- Step 6: an effect on another track, a closed window, item, input and container effects, both API functions and neither of them, and the setting turned off.
+- Step 6: an open chain window follows the unit, and a closed one stays closed.
 
 Hardware checks are done once, on the X-Touch Compact, after all steps. They are not repeated on the BCF2000.
