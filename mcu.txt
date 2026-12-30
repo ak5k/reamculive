@@ -23,10 +23,10 @@ START ReaMCULive assignable buttons:
   90 2B vv    :   assignment plug-in
   90 2C vv    :   assignment EQ
   90 2D vv    :   assignment instrument
-  90 2E vv    :   bank down button (vv: 00=release, 7f=push)
-  90 2F vv    :   channel down button (vv: ..)
-  90 30 vv    :   bank up button (vv:..)
-  90 31 vv    :   channel up button (vv:..)
+  90 2E vv    :   bank left button (vv: 00=release, 7f=push)
+  90 2F vv    :   bank right button (vv: ..)
+  90 30 vv    :   channel left button (vv:..)
+  90 31 vv    :   channel right button (vv:..)
   90 32 vv    :   flip button
   90 33 vv    :   global view button
   90 34 vv    :   name/value display button

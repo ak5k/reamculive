@@ -1,46 +1,82 @@
 # ReaMCULive
-## REAPER Programmable ReaScript API control surface extension. 
+
+## REAPER Programmable ReaScript API control surface extension
+
 * Works with any MIDI and MCU compatible controller. REAPER 6.76 or later required.
 * Built-in extras for MCU usage (WIP).
 * ReaScript API to interact with device(s).
-    * Get and send MIDI messages to devices via API.
-        * See MIDI input monitoring example script.
-    * Build/customize your own perfect control surface implementation.
-    * Default built-in behavior can be disabled (recommended for scripting).
+  * Get and send MIDI messages to devices via API.
+    * See the [example script](scripts/example.lua), which reads buttons, encoders and faders.
+  * Build/customize your own perfect control surface implementation.
+  * Default built-in behavior can be disabled (recommended for scripting).
 * OOTB modified MCU implementation to better suite live needs (WIP).
-    * Supports multiple MCU units and extenders.
-    * Mostly fixed assignments for solid and safe workflow.
-    * Works nicely in studio production too.
-    * Works nicely in tandem with ReaSolotus.
-        * To get discrete solo/monitoring bus.
-    * 'Console split' modes for sends (EQ, inst & FXs WIP)
-        * With multiple MCUs.
-    * Rec arm buttos as fixed bank/page/layer shortcuts.
-    * Assignable buttons via ReaScript API.
-    * Sends as 'Sends on faders' to selected target track.
-        * Mute enables/disables send to selected target track.
-        * V-Pots as send pans.
-    * Show/hide tracks from REAPER Mixer Control Panel (MCP).
-    * If track with name containing words 'mcu' and 'live' is found, Master fader gets attached to it.
-
-```
-MCULive_GetButtonValue
-MCULive_GetDevice        
-MCULive_GetEncoderValue  
-MCULive_GetFaderValue    
-MCULive_GetMIDIMessage   
-MCULive_Map    	         
-MCULive_Reset    	       
-MCULive_SendMIDIMessage  
-MCULive_SetButtonPassthrough    	
-MCULive_SetButtonPressOnly    	
-MCULive_SetButtonValue   	
-MCULive_SetDefault    	
-MCULive_SetDisplay    	
-MCULive_SetEncoderValue    	
-MCULive_SetFaderValue    	
-MCULive_SetMeterValue    	
-MCULive_SetOption    	
-```
+  * Supports multiple MCU units and extenders.
+  * Mostly fixed assignments for solid and safe workflow.
+  * Works nicely in studio production too.
+  * Works nicely in tandem with ReaSolotus.
+    * To get discrete solo/monitoring bus.
+  * 'Console split' modes for sends (EQ, inst & FXs WIP)
+    * With multiple MCUs.
+  * Rec arm buttons as fixed bank/page/layer shortcuts.
+  * Assignable buttons via ReaScript API.
+  * Sends as 'Sends on faders' to selected target track.
+    * Mute enables/disables send to selected target track.
+    * V-Pots as send pans.
+  * Show/hide tracks from REAPER Mixer Control Panel (MCP).
+  * If track with name containing words 'mcu' and 'live' is found, Master fader gets attached to it. The project remembers the track, also when it is renamed.
 
 [More information](https://forum.cockos.com/showthread.php?t=277948)
+
+## Built-in functions
+
+| Control | Function |
+| --- | --- |
+| Rec arm 1 to 8 | Go to page 1 to 8; the pages continue on the next unit |
+| Solo | Toggle solo; double press solos only this track |
+| Mute | Toggle mute, or the send to the selected track in sends mode |
+| Select | Select only this track; double press clears the selection |
+| Track, Send | Faders control the tracks, or the sends to the selected track |
+| Bank and Channel left, right | Move by all the faders |
+| Flip | Swap faders and V-Pots |
+
+Pushing a V-Pot does nothing. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, Play is tap tempo and the arrow buttons scroll.
+
+## ReaScript API
+
+REAPER's ReaScript documentation describes each function:
+
+```text
+MCULive_GetButtonValue
+MCULive_GetDevice
+MCULive_GetEncoderValue
+MCULive_GetFaderValue
+MCULive_GetMIDIMessage
+MCULive_Map
+MCULive_Reset
+MCULive_SendMIDIMessage
+MCULive_SetButtonPassthrough
+MCULive_SetButtonPressOnly
+MCULive_SetButtonValue
+MCULive_SetDefault
+MCULive_SetDisplay
+MCULive_SetEncoderValue
+MCULive_SetFaderValue
+MCULive_SetMeterValue
+MCULive_SetOption
+```
+
+[mcu.txt](mcu.txt) lists the button numbers and MIDI messages of an MCU.
+
+## Build and test
+
+Needs CMake 3.28 or later. The presets are `windows`, `macos` and `linux`:
+
+```sh
+cmake --preset linux
+cmake --build --preset linux
+ctest --preset linux -j
+```
+
+`cmake --install build/linux` copies the plug-in to REAPER's resource folder; on Windows and macOS add `--config Debug`.
+
+After changing `src/res.rc`, regenerate the dialogs for macOS and Linux with `perl build/linux/_deps/wdl-src/WDL/swell/swell_resgen.pl --force src/res.rc`.
