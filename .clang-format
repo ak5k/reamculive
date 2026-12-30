@@ -1,0 +1,8 @@
+# The style that the sources already follow
+BasedOnStyle: LLVM
+BreakBeforeBraces: Allman
+ColumnLimit: 80
+ConstructorInitializerIndentWidth: 2
+ContinuationIndentWidth: 2
+PointerAlignment: Left
+SortIncludes: Never

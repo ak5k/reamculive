@@ -4,17 +4,21 @@
 ** Copyright (C) 2006-2008 Cockos Incorporated
 ** License: LGPL.
 */
+#include "csurf.h"
 #include "reascript_vararg.hpp"
+#include "resource.h"
 
 #include <algorithm>
 #include <mutex>
-#include <queue>
-#include <string>
 #include <vector>
 
-#include "reaper_plugin_functions.h"
+#include <reaper_plugin_functions.h>
 
-#include "csurf.h"
+#include <WDL/db2val.h>
+#include <WDL/localize/localize.h>
+#include <WDL/wdlcstring.h>
+#include <WDL/wdlstring.h>
+#include <WDL/win32_utf8.h>
 
 // #define timeGetTime() GetTickCount64()
 
@@ -25,6 +29,9 @@
 
 namespace ReaMCULive
 {
+
+HostConfig g_host_config;
+REAPER_PLUGIN_HINSTANCE g_hInst;
 
 static MediaTrack* GetOutputTrack()
 {
@@ -1192,8 +1199,10 @@ public:
       UpdateMackieDisplay(0, "", 56 * 2);
 #endif
     }
-    DELETE_ASYNC(m_midiout);
-    DELETE_ASYNC(m_midiin);
+    if (m_midiout)
+      m_midiout->Destroy();
+    if (m_midiin)
+      m_midiin->Destroy();
     // while (m_schedule != NULL) {
     //     ScheduledAction* temp = m_schedule;
     //     m_schedule = temp->next;
@@ -1225,8 +1234,10 @@ public:
 
   void CloseNoReset()
   {
-    DELETE_ASYNC(m_midiout);
-    DELETE_ASYNC(m_midiin);
+    if (m_midiout)
+      m_midiout->Destroy();
+    if (m_midiin)
+      m_midiin->Destroy();
     m_midiout = 0;
     m_midiin = 0;
   }
@@ -1237,7 +1248,7 @@ public:
   {
     auto now = time_precise(); // timeGetTime();
     auto x = now - m_frameupd_lastrun;
-    auto y = 1. / std::max((*g_config_csurf_rate), 1);
+    auto y = 1. / std::max(*g_host_config.surfaceRate, 1);
 
     if (!m_is_default)
     {
@@ -1886,7 +1897,14 @@ public:
 
   virtual int Extended(int call, void* parm1, void* parm2, void* parm3)
   {
-    DEFAULT_DEVICE_REMAP()
+    if (call == CSURF_EXT_MIDI_DEVICE_REMAP)
+    {
+      int* device = parm1 ? &m_midi_out_dev : &m_midi_in_dev;
+      if (*device != (int)(INT_PTR)parm2)
+        return 0;
+      *device = (int)(INT_PTR)parm3;
+      return 1;
+    }
     if ((call == CSURF_EXT_SETSENDVOLUME || call == CSURF_EXT_SETSENDPAN) &&
         m_mode == 2)
     {
@@ -1965,7 +1983,7 @@ void CSurf_MCULive::RunOutput(double now)
     memset(bla, 0, sizeof(bla));
 
     int* tmodeptr =
-      (int*)projectconfig_var_addr(NULL, __g_projectconfig_timemode2);
+      (int*)projectconfig_var_addr(NULL, g_host_config.timeMode2);
 
     int tmode = 0;
 
@@ -1973,7 +1991,7 @@ void CSurf_MCULive::RunOutput(double now)
       tmode = *tmodeptr & 0xff;
     else
     {
-      tmodeptr = (int*)projectconfig_var_addr(NULL, __g_projectconfig_timemode);
+      tmodeptr = (int*)projectconfig_var_addr(NULL, g_host_config.timeMode);
       if (tmodeptr)
         tmode = *tmodeptr & 0xff;
     }
@@ -1981,7 +1999,7 @@ void CSurf_MCULive::RunOutput(double now)
     if (tmode == 3) // seconds
     {
       double* toptr =
-        (double*)projectconfig_var_addr(NULL, __g_projectconfig_timeoffs);
+        (double*)projectconfig_var_addr(NULL, g_host_config.timeOffset);
 
       if (toptr)
         pp += *toptr;
@@ -2039,7 +2057,7 @@ void CSurf_MCULive::RunOutput(double now)
       int fracbeats = (int)(1000.0 * beats);
 
       int* measptr =
-        (int*)projectconfig_var_addr(NULL, __g_projectconfig_measoffs);
+        (int*)projectconfig_var_addr(NULL, g_host_config.measureOffset);
       int nm = num_measures + 1 + (measptr ? *measptr : 0);
       if (nm >= 100)
         bla[0] = '0' + (nm / 100) % 10; // bars hund
@@ -2059,7 +2077,7 @@ void CSurf_MCULive::RunOutput(double now)
     else
     {
       double* toptr =
-        (double*)projectconfig_var_addr(NULL, __g_projectconfig_timeoffs);
+        (double*)projectconfig_var_addr(NULL, g_host_config.timeOffset);
       if (toptr)
         pp += (*toptr);
 
@@ -2111,10 +2129,10 @@ void CSurf_MCULive::RunOutput(double now)
       }
     }
 
-    if (__g_projectconfig_metronome_en)
+    if (g_host_config.metronome)
     {
       int* mp =
-        (int*)projectconfig_var_addr(NULL, __g_projectconfig_metronome_en);
+        (int*)projectconfig_var_addr(NULL, g_host_config.metronome);
       int lmp = mp ? (*mp & 1) : 0;
       if ((m_last_miscstate & 1) != lmp)
       {
