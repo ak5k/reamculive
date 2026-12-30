@@ -317,6 +317,7 @@ public:
   char m_display[DISPLAY_SIZE] = {}; // the text, also without a display
   char m_value_texts[STRIP_COUNT][VALUE_TEXT_SIZE] = {}; // as last written
   double m_value_display_lastrun = 0;
+  bool m_is_value_display_stale = true; // write all values, changed or not
 
   char m_description[TEXT_SIZE] = "";
   char m_configtmp[TEXT_SIZE] = "";
@@ -444,7 +445,7 @@ public:
     m_page = -1;
     ResetCachedVolPanStates();
     UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
-    memset(m_value_texts, 0, sizeof(m_value_texts));
+    m_is_value_display_stale = true;
 
     if (!m_midiout)
       return;
@@ -1015,6 +1016,7 @@ public:
     ResolveOutputTrack();
     if (!m_is_default)
       return;
+    m_is_value_display_stale = true;
 
     for (int x = 0; x < STRIP_COUNT; x++)
     {
@@ -1330,19 +1332,22 @@ void CSurf_MCULive::RunOutput()
   RunMeters();
 }
 
-// Writes the values on the V-Pots to the second row when they have changed, so
-// text that a script wrote there stays until then.
+// Writes the values on the V-Pots to the second row, right after the track
+// names or when they have changed. Text that a script wrote there stays until
+// then.
 void CSurf_MCULive::RunValueDisplay()
 {
-  if (m_now - m_value_display_lastrun < VALUE_DISPLAY_SECONDS)
+  bool isStale = m_is_value_display_stale;
+  if (!isStale && m_now - m_value_display_lastrun < VALUE_DISPLAY_SECONDS)
     return;
   m_value_display_lastrun = m_now;
+  m_is_value_display_stale = false;
 
   for (int i = 0; i < STRIP_COUNT; i++)
   {
     char text[VALUE_TEXT_SIZE] = "";
     GetValueText(i, !m_flipmode, text);
-    if (!strcmp(text, m_value_texts[i]))
+    if (!isStale && !strcmp(text, m_value_texts[i]))
       continue;
     memcpy(m_value_texts[i], text, sizeof(text));
     // the last character separates the strips
@@ -1794,6 +1799,8 @@ static void SetDefault(int device, bool isSet)
   CSurf_MCULive* mcu = GetSurface(device);
   if (!mcu)
     return;
+  if (isSet && !mcu->m_is_default)
+    g_is_refresh_needed = true; // the script may have changed anything
   mcu->m_is_default = isSet;
   memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due));
   mcu->UpdateModeLeds();
@@ -2002,6 +2009,7 @@ static int Reset(int device)
 {
   if (device < 0)
   {
+    g_is_refresh_needed = true;
     for (CSurf_MCULive* mcu : g_mcu_list)
       mcu->MCUReset();
     return (int)g_mcu_list.size();
@@ -2010,6 +2018,7 @@ static int Reset(int device)
   if (!mcu)
     return -1;
   mcu->MCUReset();
+  g_is_refresh_needed = true; // brings the track names back
   return device;
 }
 

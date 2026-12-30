@@ -71,7 +71,7 @@ In MC mode, push the small encoders on the right for Track and Send, and turn th
 
 ### Monitor window
 
-`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Run it again or close the window to stop it.
+`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Close the window to stop it; in REAPER 7 you can also run it again.
 
 ### Effects from a MIDI keyboard
 

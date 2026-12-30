@@ -61,10 +61,23 @@ local function set_toggle_state(state)
   reaper.RefreshToolbar2(section, command)
 end
 
+-- Opens the window, or resizes it when it is open and the title is empty.
+local function open_window(title, line_count)
+  gfx.init(title, 560, line_count * 16 + 16)
+end
+
+local shown_line_count
+
 local function run()
   if gfx.getchar() < 0 then return end -- the window was closed
+  local text = monitor_text()
+  local _, line_breaks = text:gsub("\n", "")
+  if line_breaks + 1 ~= shown_line_count then -- units were added or removed
+    shown_line_count = line_breaks + 1
+    open_window("", shown_line_count)
+  end
   gfx.x, gfx.y = 8, 8
-  gfx.drawstr(monitor_text())
+  gfx.drawstr(text)
   gfx.update()
   reaper.defer(run)
 end
@@ -72,8 +85,7 @@ end
 -- REAPER 7: run the script again to stop it, without a question
 if reaper.set_action_options then reaper.set_action_options(1) end
 
-local _, line_breaks = monitor_text():gsub("\n", "")
-gfx.init("MCU Live Monitor", 560, (line_breaks + 1) * 16 + 16)
+open_window("MCU Live Monitor", 6)
 gfx.setfont(1, "Courier New", 16)
 set_toggle_state(1)
 reaper.atexit(function() set_toggle_state(0) end)

@@ -255,7 +255,7 @@ static double FakeGetTrackSendInfo(MediaTrack* track, int category, int index,
 
 static bool FakeGetTrackUIVolPan(MediaTrack* track, double* volume, double* pan)
 {
-  *volume = ToFake(track)->volume;
+  *volume = ToFake(track)->volume * fakeReaper.automationGain;
   *pan = ToFake(track)->pan;
   return true;
 }
@@ -265,9 +265,15 @@ static bool FakeGetTrackSendUIVolPan(MediaTrack* track, int index,
                                      double* volume, double* pan)
 {
   index -= ToFake(track)->hardwareOutputCount;
-  if (index < 0 || index >= (int)ToFake(track)->sends.size())
+  if (index < 0) // a new hardware output
+  {
+    *volume = 1.;
+    *pan = 0.;
+    return true;
+  }
+  if (index >= (int)ToFake(track)->sends.size())
     return false;
-  *volume = ToFake(track)->sends[index].volume;
+  *volume = ToFake(track)->sends[index].volume * fakeReaper.automationGain;
   *pan = ToFake(track)->sends[index].pan;
   return true;
 }

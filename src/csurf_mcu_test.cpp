@@ -484,12 +484,7 @@ TEST_F(Surface, DisplayTextStaysOnTheDisplay)
 
 TEST_F(Surface, WorksWithoutAnOutputDevice)
 {
-  ResetFakeReaper(8);
-  api = ImportApi();
-  units.push_back(
-    ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 -1 0", nullptr));
-  fakeReaper.surfaces = units;
-  TrackList_UpdateAllExternalSurfaces();
+  StartWithoutOutput(8);
   api.setDisplay(0, 0, "x", 7);
   api.reset(0);
   EXPECT_EQ(0, api.sendMidiMessage(0, 0x90, 1, 1, nullptr, 0));
@@ -919,6 +914,56 @@ TEST_F(Surface, SecondRowWorksWithoutAnOutputDevice)
   Button(0, 0x2f);
   EXPECT_EQ("C      ", GetStripText(0, 1, 0));
   EXPECT_EQ("       ", GetStripText(0, 1, 7));
+
+  Button(0, 0x2e);
+  AddSend(0, 8, 0.5); // panned 0.25 to the right
+  Track(8)->isSelected = true;
+  Button(0, 0x29);
+  Run();
+  EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
+  EXPECT_EQ("25R    ", GetStripText(0, 1, 0));
+  Button(0, 0x32);
+  Run();
+  EXPECT_EQ("-6.0   ", GetStripText(0, 1, 0));
+}
+
+TEST_F(Surface, SecondRowChangesTogetherWithTheTracks)
+{
+  StartOneUnit(9);
+  Track(8)->pan = 1.;
+  api.setDisplay(0, 56, "Hello  Hello", 14);
+  fakeReaper.pendingInput[0].push_back({0x90, 0x2f, PRESS});
+  fakeReaper.now += 0.04;
+  Run();
+  fakeReaper.now += 0.04;
+  Run();
+  EXPECT_EQ("100R   ", GetStripText(0, 1, 0));
+  EXPECT_EQ("       ", GetStripText(0, 1, 1)) << "no track";
+}
+
+TEST_F(Surface, NamesAndValuesReturnAfterAScriptOrAReset)
+{
+  StartOneUnit();
+  api.setDefault(0, false);
+  api.setDisplay(0, 0, "Hello", 112);
+  api.setDefault(0, true);
+  Run();
+  fakeReaper.now += 0.04;
+  Run();
+  EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
+  EXPECT_EQ("C      ", GetStripText(0, 1, 0));
+
+  api.reset(0);
+  Run();
+  fakeReaper.now += 0.04;
+  Run();
+  EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
+  EXPECT_EQ("C      ", GetStripText(0, 1, 0));
+
+  fakeReaper.refreshCount = 0;
+  api.setDefault(0, true); // as it was
+  Run();
+  EXPECT_EQ(0, fakeReaper.refreshCount);
 }
 
 TEST_F(Surface, SecondRowSendsOnlyChangesAndNotMoreThanFiveTimesASecond)
@@ -957,16 +1002,6 @@ TEST_F(Surface, TextOfAScriptStaysOnTheSecondRowUntilTheValueChanges)
   fakeReaper.now += 1.;
   Run();
   EXPECT_EQ("Hello  ", GetStripText(0, 1, 0));
-}
-
-TEST_F(Surface, ValuesReturnToTheSecondRowAfterAReset)
-{
-  StartOneUnit();
-  api.reset(0);
-  EXPECT_EQ("       ", GetStripText(0, 1, 0));
-  fakeReaper.now += 1.;
-  Run();
-  EXPECT_EQ("C      ", GetStripText(0, 1, 0));
 }
 
 TEST_F(Surface, FaderTextFollowsFlipAndReaper)
@@ -1024,6 +1059,17 @@ TEST_F(Surface, FaderTextInSendsModeIsTheSend)
   EXPECT_EQ("0.0", GetFaderText(0, 8)) << "the master is not a send";
   Button(0, 0x32);
   EXPECT_EQ("25R", GetFaderText(0, 0));
+}
+
+TEST_F(Surface, FaderTextFollowsAutomation)
+{
+  StartWithoutOutput();
+  AddSend(0, 20, 1.);
+  Track(20)->isSelected = true;
+  fakeReaper.automationGain = 0.5;
+  EXPECT_EQ("-6.0", GetFaderText(0, 0));
+  Button(0, 0x29);
+  EXPECT_EQ("-6.0", GetFaderText(0, 0));
 }
 
 TEST_F(Surface, FaderTextSurvivesADeletedOutputTrack)

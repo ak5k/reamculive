@@ -61,6 +61,7 @@ struct FakeReaper
   int jogSteps = 0;
   int refreshCount = 0;
   int playState = 0;
+  double automationGain = 1.; // of the volumes that REAPER shows
 
   std::map<int, std::unique_ptr<FakeWire>> wires; // by output device
   std::map<int, std::vector<Bytes>> pendingInput; // by input device
