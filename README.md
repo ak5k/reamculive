@@ -22,7 +22,7 @@
   * Sends as 'Sends on faders' to selected target track.
     * Mute enables/disables send to selected target track.
     * V-Pots as send pans.
-  * Any effect on the selected track, without setup, in [plug-in mode](#plug-in-mode).
+  * Any effect on a track, without setup, in [plug-in mode](#plug-in-mode), which follows the effect that you click in REAPER.
   * One layout for the bands of ReaEQ, FabFilter Pro-Q 4 and ReEQ2, with an [EQ button](#eqs).
   * Show/hide tracks from REAPER Mixer Control Panel (MCP).
   * If track with name containing words 'mcu' and 'live' is found, Master fader gets attached to it. The project remembers the track, also when it is renamed.
@@ -54,7 +54,7 @@ To assign an action to a button with a function, such as Play, a script can pass
 
 ### Plug-in mode
 
-The unit controls one effect on the selected track, starting with the first one. For effects on the master track, select it in REAPER.
+The unit controls one effect on the selected track. It starts with the first one, or with the one that is [open in REAPER](#following-the-focused-effect). For effects on the master track, select it in REAPER.
 
 | Control | Function in plug-in mode |
 | --- | --- |
@@ -73,6 +73,19 @@ The unit controls one effect on the selected track, starting with the first one.
 * In touch mode, REAPER writes automation while a fader is touched. A V-Pot, and a fader without a touch sensor, count as touched for three seconds after a move.
 * "Open effect window in plug-in mode" in the settings of the control surface opens the window of the current effect. It closes when you choose another effect or track, or leave plug-in mode. Windows that you have opened yourself stay open.
 
+#### Following the focused effect
+
+Click or open the window of an effect in REAPER, or choose an effect in an FX chain window, and the unit controls that effect. The last thing that you do counts:
+
+* The effect can be on a track that is not selected. The selection stays as it is, and Channel and the EQ button go on from the track of the effect. Selecting another track shows an effect of that track.
+* A new track starts with the effect that has the focus, or had it last while its window is still open. Otherwise it starts with the effect that its FX chain window shows, or with the first one.
+* After Select or another track, go to another window and click the effect again to get it back. Closing a window changes nothing.
+* While a fader is touched, the unit waits until you release it.
+* An open FX chain window shows the effect that you choose with Select or the EQ button, unless the effect has a floating window. This needs REAPER 7.06 or later. A closed window stays closed.
+* Clicking an effect never turns plug-in mode on. Effects on items, input effects and effects in containers are ignored.
+
+Turn off "Follow focused effect" in the settings of the control surface to stop both the unit and the FX chain window from following.
+
 ### EQs
 
 ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson) have their own layout in plug-in mode, however you get there. The V-Pots control one band, and the faders are the gains of the bands.
@@ -86,10 +99,10 @@ ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson) have their own layou
 
 All other controls work as in plug-in mode.
 
-* The EQ button shows the first of these EQs on the selected track, and changes nothing in it. When there is none, it inserts one after the other effects. You can undo that in one step.
+* The EQ button shows the first of these EQs on the track, and changes nothing in it. When there is none, it inserts one after the other effects. You can undo that in one step.
 * Choose the EQ to insert with "Default EQ" in the settings of the control surface. With several units, the setting of the last one counts. When the EQ is not installed, the display says so.
 * An inserted EQ has eight bands that don't change the sound: a low cut that is off, a low shelf, four bells, a high shelf and a high cut that is off.
-* After you have used the EQ button, changing the track shows its first EQ. When the track has none, the strips are blank, and Select and Mute do nothing, until you press the EQ button. After choosing another effect, or without the EQ button, changing the track shows the first effect.
+* After you have used the EQ button, changing the track shows its first EQ. When the track has none, the strips are blank, and Select and Mute do nothing, until you press the EQ button. After choosing another effect, or without the EQ button, changing the track works as in plug-in mode.
 * A V-Pot is blank when the EQ or the type of the band doesn't have its parameter. ReaEQ has no slope and no dynamics, and a bandwidth in octaves instead of a Q. Dynamics are only for types with a gain. The slope of ReEQ2 is only for cuts.
 * An unused band shows "Unused". Turn V-Pot 8 to the right to add it, as a bell at 0 dB. In ReaEQ the first unused band is the last one that you can choose.
 * The fader of a cut or an unused band does nothing, and stays at 0 dB. From band 9 on, the faders are bands 9 to 16, and so on.
@@ -133,7 +146,7 @@ In MC mode, push the small encoders on the right for Track, Send and Plug-in, an
 
 ### Monitor window
 
-`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Close the window to stop it; in REAPER 7 you can also run it again.
+`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. In plug-in mode it shows the track and the effect, such as `Kick: ReaComp`. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Close the window to stop it; in REAPER 7 you can also run it again.
 
 ### Effects from a MIDI keyboard
 
@@ -153,6 +166,7 @@ REAPER's ReaScript documentation describes each function:
 MCULive_GetButtonValue
 MCULive_GetDevice
 MCULive_GetDisplay
+MCULive_GetEffectName
 MCULive_GetEncoderValue
 MCULive_GetFaderText
 MCULive_GetFaderValue

@@ -18,6 +18,13 @@ local eq = { name = "EQ", faders = "gain of each band", vpots = "chosen band",
              buttons = "Select: effect   Mute: on/off   Rec: band   Bank: band" }
 local strip_count = 8
 local row_size = 56 -- characters on one row of the display
+local line_size = row_size + 7 -- the longest line, which is a row and its label
+
+-- Cuts a name that is too long for the window.
+local function shorten(text)
+  if (utf8.len(text) or #text) <= line_size then return text end
+  return text:sub(1, (utf8.offset(text, line_size - 2) or line_size - 2) - 1) .. "..."
+end
 
 local function unit_text(device)
   local mode, is_flip, eq_band = reaper.MCULive_GetMode(device)
@@ -37,9 +44,10 @@ local function unit_text(device)
   end
 
   local _, display = reaper.MCULive_GetDisplay(device)
+  local _, effect = reaper.MCULive_GetEffectName(device)
   return table.concat({
-    string.format("Unit %d   %s%s   Faders: %s   V-Pots: %s", device + 1, shown.name,
-                  is_flip and ", FLIP" or "", faders, vpots),
+    shorten(string.format("Unit %d   %s%s   %s", device + 1, shown.name, is_flip and ", FLIP" or "", effect)),
+    string.format("Faders: %s   V-Pots: %s", faders, vpots),
     numbers,
     display:sub(1, row_size),
     display:sub(row_size + 1) .. " V-Pots",
@@ -49,7 +57,7 @@ local function unit_text(device)
 end
 
 local function monitor_text()
-  if not reaper.APIExists("MCULive_GetDisplay") then
+  if not reaper.APIExists("MCULive_GetEffectName") then
     return "The ReaMCULive extension is missing, or older than this script.\n" ..
            "Install the latest version and restart REAPER."
   end

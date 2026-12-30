@@ -16,10 +16,10 @@ grep -oE 'REAPERAPI_WANT_[A-Za-z0-9_]+' "$header" | sed 's/^REAPERAPI_WANT_//' |
 
 # Any mention counts, since a function can also be passed on as a pointer.
 find "$sources" -name '*.cpp' ! -name '*_test.cpp' ! -path '*/testing/*' -exec cat {} + |
-    grep -v 'REQUIRED_API(' | grep -oE '\b[A-Za-z_][A-Za-z0-9_]*\b' |
+    grep -vE '(REQUIRED|OPTIONAL)_API\(' | grep -oE '\b[A-Za-z_][A-Za-z0-9_]*\b' |
     LC_ALL=C sort -u >"$temporary/used"
 
-grep -oE 'REQUIRED_API\([A-Za-z0-9_]+\),' "$sources/main.cpp" | sed -E 's/.*\((.*)\),/\1/' |
+grep -oE '(REQUIRED|OPTIONAL)_API\([A-Za-z0-9_]+\),' "$sources/main.cpp" | sed -E 's/.*\((.*)\),/\1/' |
     LC_ALL=C sort -u >"$temporary/imported"
 
 LC_ALL=C comm -12 "$temporary/api" "$temporary/used" |

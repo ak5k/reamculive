@@ -663,15 +663,95 @@ static bool FakeEffectOpen(MediaTrack* track, int index)
     return effect && (effect->window || effect->isInOpenChain);
 }
 
+// The effect that the chain window shows, or -1 when it is closed
+static int FakeVisibleInChain(MediaTrack* track)
+{
+    for (int i = 0; i < FakeEffectCount(track); i++)
+        if (GetEffect(track, i)->isInOpenChain)
+            return i;
+    return -1;
+}
+
+static void FocusWindow(MediaTrack* track, int index, bool isInChain)
+{
+    fakeReaper.focus = {track, GetEffect(track, index)->guid, -1, 0, isInChain, true};
+}
+
 static void FakeShowEffect(MediaTrack* track, int index, int flag)
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect)
         return;
     if (flag == 3 && !effect->window && !effect->isOffline)
+    {
         effect->window = (HWND)(uintptr_t)++fakeReaper.windowCount;
+        FocusWindow(track, index, false);
+    }
     if (flag == 2)
         effect->window = nullptr;
+}
+
+// The chain window doesn't get the focus, but a floating window of the effect does.
+static void SelectInChain(MediaTrack* track, int index)
+{
+    int last = FakeVisibleInChain(track);
+    FakeEffect* effect = GetEffect(track, index);
+    if (last < 0 || !effect)
+        return;
+    GetEffect(track, last)->isInOpenChain = false;
+    effect->isInOpenChain = true;
+    FakeFocus* focus = &fakeReaper.focus;
+    if (effect->window)
+        FocusWindow(track, index, false);
+    else if (focus->isInChain && focus->track == track && focus->isFocused)
+        focus->guid = effect->guid;
+    else if (focus->isInChain && focus->track == track)
+        *focus = {};
+}
+
+// Returns false when the window of the effect is closed, or is of another project.
+static bool FindFocusedEffect(int* trackIndex, int* effectIndex)
+{
+    const FakeFocus& focus = fakeReaper.focus;
+    if (!focus.track || !FakeValidatePtr2(nullptr, focus.track, "MediaTrack*"))
+        return false;
+    *trackIndex = FakeTrackToID(focus.track, false) - 1;
+    *effectIndex = focus.special;
+    if (focus.special || focus.item >= 0)
+        return true;
+    for (int i = 0; i < FakeEffectCount(focus.track); i++)
+    {
+        const FakeEffect* effect = GetEffect(focus.track, i);
+        if (memcmp(&effect->guid, &focus.guid, sizeof(GUID)))
+            continue;
+        *effectIndex = i;
+        return focus.isInChain ? effect->isInOpenChain : effect->window != nullptr;
+    }
+    return false;
+}
+
+static bool FakeGetTouchedOrFocusedEffect(int mode, int* track, int* item, int* take, int* effect, int* state)
+{
+    *item = fakeReaper.focus.item;
+    *take = 0;
+    *state = fakeReaper.focus.isFocused ? 0 : 1;
+    if (mode == 1 && FindFocusedEffect(track, effect))
+        return true;
+    *track = *item = *take = *effect = -1;
+    return false;
+}
+
+// Counts the tracks from 1, and doesn't know containers.
+static int FakeGetFocusedEffect2(int* track, int* item, int* effect)
+{
+    if (!FindFocusedEffect(track, effect) || (*effect & 0x2000000))
+    {
+        *track = *item = *effect = 0;
+        return 0;
+    }
+    ++*track;
+    *item = fakeReaper.focus.item;
+    return (*item < 0 ? 1 : 2) | (fakeReaper.focus.isFocused ? 0 : 4);
 }
 
 static int FakeAddEffect(MediaTrack* track, const char* name, bool, int)
@@ -758,6 +838,12 @@ static bool FakeGetEffectConfig(MediaTrack* track, int index, const char* name, 
 // Returns false also for the bands of ReaEQ, which it changes.
 static bool FakeSetEffectConfig(MediaTrack* track, int index, const char* name, const char* value)
 {
+    if (!strcmp(name, "chain_sel"))
+    {
+        if (fakeReaper.hasChainSelection)
+            SelectInChain(track, atoi(value));
+        return fakeReaper.hasChainSelection;
+    }
     FakeEffect* effect = GetEffect(track, index);
     int typeBand = GetBandNumber(effect, name, "BANDTYPE");
     int enabledBand = GetBandNumber(effect, name, "BANDENABLED");
@@ -839,6 +925,13 @@ FakeSetEqParameter(MediaTrack* track, int index, int bandType, int bandIndex, in
     SetNormalized(parameter, value);
     parameter->isStuck = true;
     return true;
+}
+
+static bool FakeEffectName(MediaTrack* track, int index, char* name, int size)
+{
+    const FakeEffect* effect = GetEffect(track, index);
+    snprintf(name, size, "%s", !effect ? "" : effect->newName.empty() ? effect->name.c_str() : effect->newName.c_str());
+    return effect != nullptr;
 }
 
 static double FakeGetPeakInfo(MediaTrack* track, int)
@@ -992,6 +1085,10 @@ void ResetFakeReaper(int trackCount)
     FAKE(TrackFX_GetFloatingWindow, FakeFloatingWindow);
     FAKE(TrackFX_GetOpen, FakeEffectOpen);
     FAKE(TrackFX_Show, FakeShowEffect);
+    FAKE(TrackFX_GetChainVisible, FakeVisibleInChain);
+    FAKE(TrackFX_GetFXName, FakeEffectName);
+    FAKE(GetTouchedOrFocusedFX, FakeGetTouchedOrFocusedEffect);
+    FAKE(GetFocusedFX2, FakeGetFocusedEffect2);
     FAKE(TrackFX_AddByName, FakeAddEffect);
     FAKE(TrackFX_Delete, FakeDeleteEffect);
     FAKE(TrackFX_SetPresetByIndex, FakeSetPreset);
@@ -1025,6 +1122,27 @@ void ResetFakeReaper(int trackCount)
 MediaTrack* GetFakeTrack(int index)
 {
     return (MediaTrack*)fakeReaper.tracks[index].get();
+}
+
+void ClickFakeEffect(int track, int effect)
+{
+    FakeEffect* clicked = &fakeReaper.tracks[track]->effects[effect];
+    if (!clicked->window)
+        clicked->window = (HWND)(uintptr_t)(1000 + 100 * track + effect);
+    FocusWindow(GetFakeTrack(track), effect, false);
+}
+
+void ClickFakeEffectInChain(int track, int effect)
+{
+    std::vector<FakeEffect>& effects = fakeReaper.tracks[track]->effects;
+    for (int i = 0; i < (int)effects.size(); i++)
+        effects[i].isInOpenChain = i == effect;
+    FocusWindow(GetFakeTrack(track), effect, true);
+}
+
+void ClickFakeArrangeView()
+{
+    fakeReaper.focus.isFocused = false;
 }
 
 static void CallRun(IReaperControlSurface* surface) noexcept REALTIME

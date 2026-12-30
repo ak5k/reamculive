@@ -17,6 +17,7 @@
 #include <WDL/localize/localize.h>
 
 #define REQUIRED_API(name) {(void**)&name, #name}
+#define OPTIONAL_API(name) {(void**)&name, #name}
 
 struct ApiImport
 {
@@ -100,10 +101,12 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(TrackFX_AddByName),
         REQUIRED_API(TrackFX_Delete),
         REQUIRED_API(TrackFX_EndParamEdit),
+        REQUIRED_API(TrackFX_GetChainVisible),
         REQUIRED_API(TrackFX_GetCount),
         REQUIRED_API(TrackFX_GetEQParam),
         REQUIRED_API(TrackFX_GetEnabled),
         REQUIRED_API(TrackFX_GetFXGUID),
+        REQUIRED_API(TrackFX_GetFXName),
         REQUIRED_API(TrackFX_GetFloatingWindow),
         REQUIRED_API(TrackFX_GetFormattedParamValue),
         REQUIRED_API(TrackFX_GetNamedConfigParm),
@@ -147,6 +150,14 @@ static bool LoadApi(void* (*getFunction)(const char*))
             return false;
         }
     }
+
+    // The sources check for these before they call them.
+    const ApiImport optionalImports[] = {
+        OPTIONAL_API(GetFocusedFX2),         // until REAPER 6
+        OPTIONAL_API(GetTouchedOrFocusedFX), // since REAPER 7
+    };
+    for (const ApiImport& import : optionalImports)
+        *import.pointer = getFunction(import.name);
     return true;
 }
 

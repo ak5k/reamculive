@@ -74,7 +74,7 @@ BEGIN
 //                    IDC_EDIT2_LBL2,108,58,148,8
 END
 
-IDD_SURFACEEDIT_MCU1 DIALOG DISCARDABLE  0, 0, 268, 136
+IDD_SURFACEEDIT_MCU1 DIALOG DISCARDABLE  0, 0, 268, 152
 STYLE DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
@@ -97,8 +97,10 @@ BEGIN
                     260,10
     CONTROL         "Open effect window in plug-in mode",IDC_CHECK3,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,101,260,10
-    RTEXT           "Default EQ:",IDC_STATIC,4,119,72,8
-    COMBOBOX        IDC_COMBO4,81,117,80,60,CBS_DROPDOWNLIST | WS_VSCROLL | 
+    CONTROL         "Follow focused effect",IDC_CHECK4,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,4,117,260,10
+    RTEXT           "Default EQ:",IDC_STATIC,4,135,72,8
+    COMBOBOX        IDC_COMBO4,81,133,80,60,CBS_DROPDOWNLIST | WS_VSCROLL | 
                     WS_TABSTOP
 END
 
@@ -123,7 +125,7 @@ BEGIN
         LEFTMARGIN, 4
         RIGHTMARGIN, 264
         TOPMARGIN, 4
-        BOTTOMMARGIN, 132
+        BOTTOMMARGIN, 148
     END
 
     IDD_SURFACEEDIT_OSC, DIALOG

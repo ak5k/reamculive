@@ -24,6 +24,7 @@
 #define IDC_COMBO1                      1014
 #define IDC_CHECK3                      1015
 #define IDC_COMBO4                      1016
+#define IDC_CHECK4                      1017
 #define IDC_LISTEN_LBL                  1020
 #define IDC_LISTEN_LBL2                 1021
 #define IDC_DEVICE_LBL                  1022

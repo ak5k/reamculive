@@ -20,6 +20,7 @@ struct ScriptApi
     int (*getButtonValue)(int, int);
     int (*getDevice)(int, int);
     int (*getDisplay)(int, char*, int);
+    int (*getEffectName)(int, char*, int);
     double (*getEncoderValue)(int, int, int);
     int (*getFaderText)(int, int, char*, int);
     double (*getFaderValue)(int, int, int);
@@ -52,6 +53,7 @@ static ScriptApi ImportApi()
     Import(&api.getButtonValue, "API_MCULive_GetButtonValue");
     Import(&api.getDevice, "API_MCULive_GetDevice");
     Import(&api.getDisplay, "API_MCULive_GetDisplay");
+    Import(&api.getEffectName, "API_MCULive_GetEffectName");
     Import(&api.getEncoderValue, "API_MCULive_GetEncoderValue");
     Import(&api.getFaderText, "API_MCULive_GetFaderText");
     Import(&api.getFaderValue, "API_MCULive_GetFaderValue");
@@ -213,6 +215,14 @@ protected:
     {
         char text[1024] = "";
         int length = api.getFaderText(device, fader, text, sizeof(text));
+        EXPECT_EQ((int)strlen(text), length);
+        return text;
+    }
+
+    std::string GetEffectName(int device)
+    {
+        char text[1024] = "";
+        int length = api.getEffectName(device, text, sizeof(text));
         EXPECT_EQ((int)strlen(text), length);
         return text;
     }
@@ -2896,7 +2906,7 @@ TEST_F(PluginMode, WindowOfTheEffectOpensWithTheSetting)
 
 TEST_F(PluginMode, WindowsThatTheUserOpenedStayOpen)
 {
-    Start({"0 9 0 0 16"});
+    Start({"0 9 0 0 144"}); // the chain window doesn't follow the unit
     AddEffects();
     std::vector<FakeEffect>& effects = Track(0)->effects;
     effects[0].window = (HWND)(uintptr_t)100;
@@ -3547,4 +3557,535 @@ TEST_F(EqMode, ResetUnitsGetTheEqLightBack)
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x2c));
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x5f));
     EXPECT_EQ(1, GetEqBand(0));
+}
+
+// Following the effect that has the focus in REAPER
+
+class FocusMode : public PluginMode
+{
+protected:
+    // Track 1 is selected and has the effects A, B and C, track 2 has D and E, track 3
+    // has none, and track 4 has a compressor and a ReaEQ.
+    void StartWithTracks(std::vector<std::string> configs = {"0 9 0 0 0"})
+    {
+        Start(configs, 20);
+        Track(0)->isSelected = true;
+        Track(0)->effects = {MakeNamed("A"), MakeNamed("B"), MakeNamed("C")};
+        Track(1)->effects = {MakeNamed("D"), MakeNamed("E")};
+        Track(3)->effects = {MakeNamed("Comp"), MakeReaEq()};
+        Track(3)->effects[1].guid.Data1 = 601;
+        fakeReaper.installedEffects = {MakeReaEq()};
+        for (int i = 0; i < 4; i++)
+            Track(i)->name = std::to_string(i + 1);
+    }
+
+    static FakeEffect MakeNamed(const char* name)
+    {
+        FakeEffect effect = MakeEffect(20);
+        effect.name = std::string("VST: ") + name + " (Cockos)";
+        return effect;
+    }
+
+    void Click(int track, int effect)
+    {
+        ClickFakeEffect(track, effect);
+        Wait(0.05);
+    }
+
+    void ClickInChain(int track, int effect)
+    {
+        ClickFakeEffectInChain(track, effect);
+        Wait(0.05);
+    }
+
+    void ClickArrangeView()
+    {
+        ClickFakeArrangeView();
+        Wait(0.05);
+    }
+
+    void Select(int track)
+    {
+        SetOnlyTrackSelected(GetFakeTrack(track));
+        Wait(0.05);
+    }
+};
+
+TEST_F(FocusMode, ScriptsReadTheTrackAndTheEffect)
+{
+    StartWithTracks();
+    EXPECT_EQ("", GetEffectName(0)) << "tracks are shown";
+    Button(0, PLUGIN);
+    EXPECT_EQ("1: A", GetEffectName(0));
+
+    const char* names[][2] = {
+        {"VST3: Pro-Q 4 (FabFilter)", "1: Pro-Q 4"},
+        {"JS: Delay w/Stereo Bounce", "1: Delay w/Stereo Bounce"},
+        {"VSTi: Two (Mono) (Maker)", "1: Two (Mono)"},
+        {"Video processor", "1: Video processor"},
+        {"(odd)", "1: (odd)"},
+        {"", "1: "}
+    };
+    FakeEffect* effect = &Track(0)->effects[0];
+    for (int i = 0; i < 6; i++)
+    {
+        effect->name = names[i][0];
+        EXPECT_EQ(names[i][1], GetEffectName(0));
+    }
+    effect->newName = "JS: mine (loud)";
+    EXPECT_EQ("1: JS: mine (loud)", GetEffectName(0)) << "as the user named it";
+
+    char text[4] = "";
+    EXPECT_EQ(18, api.getEffectName(0, text, sizeof(text))) << "the whole length";
+    EXPECT_STREQ("1: ", text);
+    EXPECT_EQ(-1, api.getEffectName(1, text, sizeof(text)));
+    EXPECT_STREQ("", text);
+    effect->isOffline = true;
+    Wait(1.);
+    EXPECT_EQ("1: JS: mine (loud)", GetEffectName(0));
+    api.setDefault(0, false);
+    EXPECT_EQ("", GetEffectName(0));
+    api.setDefault(0, true);
+    Track(0)->effects.clear();
+    EXPECT_EQ("", GetEffectName(0)) << "before the next Run()";
+}
+
+TEST_F(FocusMode, ClickedEffectIsShownAlsoOnAnotherTrack)
+{
+    for (int i = 0; i < 3; i++)
+    {
+        SCOPED_TRACE(i);
+        StartWithTracks();
+        if (i > 0) // before REAPER 7
+            GetTouchedOrFocusedFX = nullptr;
+        if (i > 1)
+            GetFocusedFX2 = nullptr;
+        Button(0, PLUGIN);
+        Click(0, 2);
+        EXPECT_EQ(i > 1 ? "1: A" : "1: C", GetEffectName(0));
+        Click(1, 1);
+        EXPECT_EQ(i > 1 ? "1: A" : "2: E", GetEffectName(0));
+        EXPECT_TRUE(Track(0)->isSelected);
+        EXPECT_FALSE(Track(1)->isSelected);
+        TearDown();
+        units.clear();
+    }
+}
+
+TEST_F(FocusMode, LastThingThatTheUserDidWins)
+{
+    StartWithTracks();
+    Button(0, PLUGIN);
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    Fader(0, 0, 0);
+    EXPECT_EQ(0., Value(1, 0, 0));
+    EXPECT_EQ(0.5, Value(0, 0, 0));
+    Wait(3.);
+
+    Button(0, 0x19); // select
+    EXPECT_EQ("2: E", GetEffectName(0)) << "D keeps the focus, but is not clicked";
+    Wait(1.);
+    EXPECT_EQ("2: E", GetEffectName(0));
+    ClickArrangeView();
+    EXPECT_EQ("2: E", GetEffectName(0));
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0)) << "clicked again";
+
+    ClickArrangeView();
+    Select(3);
+    EXPECT_EQ("4: Comp", GetEffectName(0));
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    Track(1)->effects[0].window = nullptr;
+    Wait(1.);
+    EXPECT_EQ("2: D", GetEffectName(0)) << "closing a window changes nothing";
+    Button(0, 0x19);
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0)) << "opened again";
+    Select(1);
+    EXPECT_EQ("2: D", GetEffectName(0)) << "is already on the track";
+    Select(0);
+    EXPECT_EQ("1: A", GetEffectName(0));
+}
+
+TEST_F(FocusMode, OnlyPluginModeFollows)
+{
+    StartWithTracks({"0 9 0 0 0", "8 9 1 1 0"});
+    Click(0, 1);
+    EXPECT_EQ(1, GetMode(0));
+    Fader(0, 0, 0);
+    EXPECT_EQ(0.5, Value(0, 1, 0));
+    Button(0, PLUGIN); // a split
+    Click(1, 1);
+    EXPECT_EQ(1, GetMode(0));
+    EXPECT_EQ("", GetEffectName(0));
+    EXPECT_EQ("2: E", GetEffectName(1));
+    Button(0, 0x28);
+    Click(1, 0);
+    EXPECT_EQ("", GetEffectName(1));
+    EXPECT_EQ(1, GetMode(1));
+}
+
+TEST_F(FocusMode, StartsWithTheEffectThatIsOpenOnTheTrack)
+{
+    StartWithTracks();
+    Click(1, 1);
+    Button(0, PLUGIN);
+    EXPECT_EQ("1: A", GetEffectName(0)) << "nothing is open on the selected track";
+    ClickInChain(0, 2);
+    Button(0, 0x18);
+    Track(0)->effects[2].isInOpenChain = false;
+    ClickArrangeView();
+    Select(1);
+    EXPECT_EQ("2: D", GetEffectName(0)) << "nothing has the focus, and no chain is open";
+    Button(0, PLUGIN);
+
+    ClickInChain(0, 2);
+    Click(1, 1);
+    Select(0);
+    Button(0, PLUGIN);
+    EXPECT_EQ("1: C", GetEffectName(0)) << "in the open chain window";
+    ClickArrangeView();
+    Select(1);
+    EXPECT_EQ("2: E", GetEffectName(0)) << "had the focus last";
+    Select(0);
+    EXPECT_EQ("1: C", GetEffectName(0));
+    Click(0, 1);
+    Button(0, PLUGIN);
+    Button(0, PLUGIN);
+    EXPECT_EQ("1: B", GetEffectName(0)) << "has the focus";
+}
+
+TEST_F(FocusMode, ATouchedFaderDelaysTheChange)
+{
+    StartWithTracks();
+    Button(0, PLUGIN);
+    Button(0, 0x6a, PRESS); // touch
+    Click(1, 0);
+    Click(1, 1);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Fader(0, 2, 0);
+    EXPECT_EQ(0., Value(0, 0, 2));
+    ClickArrangeView();
+    Wait(10.);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("2: E", GetEffectName(0)) << "the change is not lost";
+    EXPECT_FALSE(Parameter(0, 0, 2)->isHeld);
+
+    Button(0, 0x6a, PRESS);
+    Click(0, 1);
+    Track(0)->effects[1].window = nullptr;
+    Wait(1.);
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("1: B", GetEffectName(0)) << "also when the window is closed again";
+
+    Button(0, 0x6a, PRESS);
+    Click(1, 1);
+    Button(0, 0x1a); // select, which is the last choice
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("1: C", GetEffectName(0));
+    Button(0, 0x6a, PRESS);
+    Click(1, 0);
+    Select(3);
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("4: Comp", GetEffectName(0));
+
+    Button(0, 0x6a, PRESS);
+    Click(0, 1);
+    Track(0)->effects.erase(Track(0)->effects.begin() + 1);
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("4: Comp", GetEffectName(0)) << "is gone";
+    Button(0, 0x6a, PRESS);
+    Click(0, 1);
+    fakeReaper.tracks.erase(fakeReaper.tracks.begin());
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("4: Comp", GetEffectName(0)) << "is gone with its track";
+}
+
+TEST_F(FocusMode, WithoutASensorTheTimeSinceTheLastMoveCounts)
+{
+    StartWithTracks();
+    Button(0, PLUGIN);
+    Fader(0, 0, 0);
+    Click(1, 0);
+    Wait(1.);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Wait(2.);
+    EXPECT_EQ("2: D", GetEffectName(0));
+}
+
+TEST_F(FocusMode, OtherEffectsThanThoseOfATrackAreIgnored)
+{
+    for (int i = 0; i < 4; i++)
+    {
+        SCOPED_TRACE(i);
+        StartWithTracks();
+        if (i == 3)
+            GetTouchedOrFocusedFX = nullptr;
+        Button(0, PLUGIN);
+        Button(0, 0x19);
+        Click(1, 1);
+        Button(0, 0x18);
+        EXPECT_EQ("2: D", GetEffectName(0));
+        const int specials[] = {0x1000000, 0x2000001, 0, 0};
+        fakeReaper.focus.special = specials[i];
+        fakeReaper.focus.item = i < 2 ? -1 : 0;
+        Wait(1.);
+        EXPECT_EQ("2: D", GetEffectName(0));
+        Click(1, 1);
+        EXPECT_EQ("2: E", GetEffectName(0)) << "the effect of the track has the focus again";
+        TearDown();
+        units.clear();
+    }
+}
+
+TEST_F(FocusMode, EffectsOnTheMasterTrackAreShown)
+{
+    for (int i = 0; i < 2; i++)
+    {
+        StartWithTracks();
+        if (i == 1)
+            GetTouchedOrFocusedFX = nullptr;
+        fakeReaper.master.effects = {MakeNamed("M")};
+        fakeReaper.master.effects[0].window = (HWND)(uintptr_t)50;
+        Button(0, PLUGIN);
+        fakeReaper.focus = {(MediaTrack*)&fakeReaper.master, fakeReaper.master.effects[0].guid, -1, 0, false, true};
+        Wait(0.05);
+        EXPECT_EQ("MASTER: M", GetEffectName(0));
+        TearDown();
+        units.clear();
+    }
+}
+
+TEST_F(FocusMode, AFollowedEffectIsNotLost)
+{
+    StartWithTracks();
+    Button(0, PLUGIN);
+    Click(1, 0);
+    std::swap(Track(1)->effects[0], Track(1)->effects[1]);
+    std::swap(fakeReaper.tracks[1], fakeReaper.tracks[2]);
+    Wait(1.);
+    EXPECT_EQ("2: D", GetEffectName(0)) << "moved with its track";
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x19));
+
+    Track(2)->effects[1].isOffline = true;
+    Wait(1.);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    EXPECT_EQ(std::string(112, ' '), GetDisplay(0));
+    Track(2)->effects.pop_back();
+    Wait(1.);
+    EXPECT_EQ("2: E", GetEffectName(0)) << "the first effect of the same track";
+    fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 2);
+    Wait(1.);
+    EXPECT_EQ("1: A", GetEffectName(0)) << "of the selected track";
+
+    Click(0, 1);
+    fakeReaper.project = 2; // another tab
+    Wait(1.);
+    EXPECT_EQ("", GetEffectName(0));
+    fakeReaper.project = 1;
+    Wait(1.);
+    EXPECT_EQ("1: B", GetEffectName(0)) << "its window is still open";
+}
+
+TEST_F(FocusMode, WithoutASelectedTrackAClickedEffectIsShown)
+{
+    StartWithTracks();
+    Track(0)->isSelected = false;
+    Button(0, PLUGIN);
+    EXPECT_EQ("", GetEffectName(0));
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    Wait(1.);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    ClickArrangeView();
+    fakeReaper.project = 2;
+    Wait(1.);
+    EXPECT_EQ("", GetEffectName(0)) << "in another project";
+    fakeReaper.project = 1;
+    Wait(1.);
+    EXPECT_EQ("", GetEffectName(0)) << "an open window without the focus is not clicked";
+}
+
+TEST_F(FocusMode, OpenChainWindowFollowsTheUnit)
+{
+    StartWithTracks();
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    ClickInChain(0, 1);
+    ClickArrangeView();
+    Button(0, PLUGIN);
+    EXPECT_EQ("1: B", GetEffectName(0));
+    Button(0, 0x1a);
+    EXPECT_TRUE(effects[2].isInOpenChain);
+    EXPECT_FALSE(effects[1].isInOpenChain);
+    EXPECT_FALSE(fakeReaper.focus.isFocused) << "the arrange view keeps the keyboard focus";
+    Wait(1.);
+    EXPECT_EQ("1: C", GetEffectName(0));
+
+    ClickInChain(0, 0);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Button(0, 0x19); // while the chain window has the focus
+    Wait(1.);
+    EXPECT_EQ("1: B", GetEffectName(0));
+    EXPECT_TRUE(effects[1].isInOpenChain);
+
+    ClickArrangeView();
+    effects[2].window = (HWND)(uintptr_t)100;
+    Button(0, 0x1a);
+    EXPECT_EQ("1: C", GetEffectName(0));
+    EXPECT_FALSE(fakeReaper.focus.isFocused) << "nor does the floating window of the effect get it";
+    EXPECT_TRUE(effects[1].isInOpenChain);
+
+    Click(0, 0);
+    EXPECT_TRUE(effects[1].isInOpenChain) << "only the unit changes the chain window";
+    Button(0, 0x19);
+    Click(0, 0);
+    Track(0)->effects[0].window = nullptr;
+    Button(0, 0x18); // already shown
+    EXPECT_TRUE(effects[0].isInOpenChain);
+
+    effects[0].isInOpenChain = false; // closed
+    Button(0, 0x19);
+    for (int i = 0; i < 3; i++)
+        EXPECT_FALSE(effects[i].isInOpenChain) << i;
+    EXPECT_EQ(0, fakeReaper.windowCount);
+}
+
+TEST_F(FocusMode, ChainWindowStaysInOldVersions)
+{
+    StartWithTracks();
+    fakeReaper.hasChainSelection = false; // before REAPER 7.06
+    ClickInChain(0, 1);
+    Button(0, PLUGIN);
+    Button(0, 0x1a);
+    Wait(1.);
+    EXPECT_EQ("1: C", GetEffectName(0));
+    EXPECT_TRUE(Track(0)->effects[1].isInOpenChain);
+    EXPECT_TRUE(fakeReaper.focus.isFocused);
+}
+
+TEST_F(FocusMode, WindowsThatTheUnitOpensAreNoNewFocus)
+{
+    StartWithTracks({"0 9 0 0 16"});
+    std::vector<FakeEffect>& effects = Track(0)->effects;
+    Button(0, PLUGIN);
+    Button(0, 0x19);
+    fakeReaper.pendingInput[0] = {{0x90, 0x18, PRESS}, {0x90, 0x1a, PRESS}}; // at once
+    Wait(1.);
+    EXPECT_EQ("1: C", GetEffectName(0));
+    EXPECT_FALSE(effects[0].window);
+    EXPECT_FALSE(effects[1].window);
+    EXPECT_TRUE(effects[2].window);
+    EXPECT_EQ(4, fakeReaper.windowCount);
+
+    ClickInChain(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    EXPECT_FALSE(effects[2].window) << "closes with the next effect";
+    EXPECT_FALSE(Track(1)->effects[0].window) << "is in the chain window";
+    Button(0, 0x19);
+    EXPECT_TRUE(Track(1)->effects[1].isInOpenChain);
+    EXPECT_FALSE(Track(1)->effects[1].window);
+    Wait(1.);
+    EXPECT_EQ("2: E", GetEffectName(0));
+    EXPECT_EQ(4, fakeReaper.windowCount);
+}
+
+TEST_F(FocusMode, UnitsKeepTheirEffectWhenAnotherUnitOpensAWindow)
+{
+    StartWithTracks({"0 9 0 0 16", "8 9 1 1 16"});
+    api.setOption(2, 0xff); // all units change their mode
+    Button(0, PLUGIN);
+    EXPECT_EQ(4, GetMode(1));
+    Button(0, 0x19);
+    Wait(1.);
+    EXPECT_EQ("1: B", GetEffectName(0));
+    EXPECT_EQ("1: A", GetEffectName(1));
+    Button(1, 0x6a, PRESS);
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    EXPECT_EQ("1: A", GetEffectName(1)) << "waits, as its fader is touched";
+    Button(1, 0x6a, RELEASE);
+    EXPECT_EQ("2: D", GetEffectName(1));
+}
+
+TEST_F(FocusMode, ChannelButtonsGoOnFromTheShownTrack)
+{
+    StartWithTracks();
+    Button(0, PLUGIN);
+    Click(1, 1);
+    Button(0, 0x31);
+    EXPECT_TRUE(Track(2)->isSelected);
+    EXPECT_EQ("", GetEffectName(0)) << "has no effects";
+    Button(0, 0x31);
+    EXPECT_EQ("4: Comp", GetEffectName(0));
+    ClickArrangeView();
+    Click(1, 0);
+    Button(0, 0x30);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Click(1, 0);
+    Button(0, 0x30);
+    EXPECT_TRUE(Track(0)->isSelected);
+    EXPECT_EQ("1: A", GetEffectName(0)) << "also when the track was selected all the time";
+}
+
+TEST_F(FocusMode, EqButtonIsForTheShownTrack)
+{
+    StartWithTracks();
+    Button(0, PLUGIN);
+    Click(3, 0);
+    Button(0, EQ);
+    EXPECT_EQ("4: ReaEQ", GetEffectName(0));
+    Wait(1.);
+    EXPECT_EQ("4: ReaEQ", GetEffectName(0));
+    EXPECT_EQ(3u, Track(0)->effects.size());
+    Click(1, 0);
+    EXPECT_EQ("2: D", GetEffectName(0));
+    EXPECT_EQ(0, GetEqBand(0));
+    Select(3);
+    EXPECT_EQ("4: Comp", GetEffectName(0)) << "clicking another effect has ended EQ";
+
+    Button(0, EQ);
+    Click(3, 1);
+    Select(0);
+    EXPECT_EQ(-1, GetEqBand(0)) << "clicking an EQ goes on with EQs";
+    Click(1, 0);
+    fakeReaper.installedEffects.clear();
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ("ReaEQ is not installed", GetDisplay(0).substr(0, 22));
+    EXPECT_EQ("", GetEffectName(0));
+    Wait(1.);
+    EXPECT_EQ("ReaEQ is not installed", GetDisplay(0).substr(0, 22));
+}
+
+TEST_F(FocusMode, EqButtonShowsTheEqInTheOpenChainWindow)
+{
+    StartWithTracks();
+    Select(3);
+    ClickInChain(3, 0);
+    ClickArrangeView();
+    Button(0, EQ);
+    Wait(1.);
+    EXPECT_EQ("4: ReaEQ", GetEffectName(0));
+    EXPECT_TRUE(Track(3)->effects[1].isInOpenChain);
+    EXPECT_FALSE(fakeReaper.focus.isFocused);
+}
+
+TEST_F(FocusMode, TheSettingTurnsBothDirectionsOff)
+{
+    StartWithTracks({"0 9 0 0 128"});
+    EXPECT_STREQ("0 9 0 0 128 400", units[0]->GetConfigString());
+    ClickInChain(0, 2);
+    Button(0, PLUGIN);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Click(0, 1);
+    EXPECT_EQ("1: A", GetEffectName(0));
+    Button(0, 0x19);
+    EXPECT_EQ("1: B", GetEffectName(0));
+    EXPECT_TRUE(Track(0)->effects[2].isInOpenChain);
+    Click(1, 1);
+    Select(1);
+    EXPECT_EQ("2: D", GetEffectName(0));
 }

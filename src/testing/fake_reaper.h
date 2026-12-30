@@ -43,6 +43,7 @@ struct FakeEffect
     GUID guid = {};
     std::string identifier;            // fx_ident
     std::string name;                  // fx_name
+    std::string newName;               // that the user gave it, or empty
     std::vector<std::string> searches; // the names that TrackFX_AddByName finds it with
     std::vector<FakeParameter> parameters;
     std::vector<int> bandTypes; // of ReaEQ, by BANDTYPE; each band has three parameters
@@ -52,7 +53,7 @@ struct FakeEffect
     bool isEnabled = true;
     bool isOffline = false;
     HWND window = nullptr; // floating
-    bool isInOpenChain = false;
+    bool isInOpenChain = false; // is the effect that the open chain window of its track shows
 };
 
 struct FakeTrack
@@ -68,6 +69,17 @@ struct FakeTrack
     std::vector<FakeSend> sends;
     int hardwareOutputCount = 0;
     std::vector<FakeEffect> effects;
+};
+
+// The effect window that has the keyboard focus, or had it last
+struct FakeFocus
+{
+    MediaTrack* track = nullptr;
+    GUID guid = {};
+    int item = -1;         // the item of the effect, or -1
+    int special = 0;       // the number of an input effect or one in a container, instead of the GUID
+    bool isInChain = false; // the chain window, and not the window of the effect
+    bool isFocused = false; // false when, for example, the arrange view has the focus now
 };
 
 // What a surface sent to one MIDI output. Its thread writes, the test reads.
@@ -98,6 +110,8 @@ struct FakeReaper
     int playState = 0;
     int project = 1;                          // the active one, which has the tracks; other projects have none
     int windowCount = 0;                      // effect windows opened so far
+    FakeFocus focus;
+    bool hasChainSelection = true;            // the setting chain_sel, since REAPER 7.06
     std::vector<FakeEffect> installedEffects; // with the defaults of the user
     std::vector<FakeEffect> factoryEffects;   // where the factory preset is different
     int undoBlockDepth = 0;
@@ -114,6 +128,11 @@ extern FakeReaper fakeReaper;
 
 void ResetFakeReaper(int trackCount);
 MediaTrack* GetFakeTrack(int index);
+
+// What the user does with the mouse
+void ClickFakeEffect(int track, int effect);        // in its own window, which opens when it is closed
+void ClickFakeEffectInChain(int track, int effect); // in the chain window
+void ClickFakeArrangeView();
 
 // Between 0 and 1, as the surface sees it
 double GetNormalized(const FakeParameter& parameter);

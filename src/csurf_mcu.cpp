@@ -69,6 +69,8 @@
 // The EQ to insert, from 0 for EQ_REAEQ
 #define CONFIG_EQ_SHIFT 5
 #define CONFIG_EQ_MASK  3
+// Off, so that old configurations have it on
+#define CONFIG_FLAG_FOLLOW_OFF 128
 
 // Windows holds a MIDI port for about a second after it was closed, but a new
 // setting makes REAPER open it again at once.
@@ -139,6 +141,14 @@ struct ParameterMove
     bool isHeld; // until TrackFX_EndParamEdit()
 };
 
+// The effect that has the focus in REAPER, or had it last while its window is open
+struct FocusedEffect
+{
+    MediaTrack* track; // null when there is none
+    GUID guid;
+    bool isFocused; // and not, for example, the arrange view
+};
+
 HostConfig g_host_config;
 REAPER_PLUGIN_HINSTANCE g_hInst;
 
@@ -150,6 +160,8 @@ static int g_split_bank_offset = 0;
 static int g_mode_is_global = 0; // mask for global modes
 static int g_is_split = 0;
 static int g_split_point_idx = 0; // surface split point device index
+
+static FocusedEffect g_focus = {}; // as last seen
 
 // Set to have the next Run() update all surfaces once, however many changes
 // asked for it.
@@ -347,6 +359,22 @@ static int GetParameterCount(MediaTrack* track, int effect)
     return TrackFX_GetOffline(track, effect) ? 0 : TrackFX_GetNumParams(track, effect);
 }
 
+// Gets "ReaComp" for "VST: ReaComp (Cockos)", or the name that the user gave it.
+static void GetShortEffectName(MediaTrack* track, int effect, char name[TEXT_SIZE])
+{
+    char original[TEXT_SIZE] = "";
+    TrackFX_GetFXName(track, effect, name, TEXT_SIZE);
+    TrackFX_GetNamedConfigParm(track, effect, "fx_name", original, TEXT_SIZE);
+    if (strcmp(name, original))
+        return;
+    char* maker = strrchr(name, '(');
+    if (maker && maker - name > 1 && maker[-1] == ' ')
+        maker[-1] = 0;
+    const char* type = strstr(name, ": ");
+    if (type)
+        memmove(name, type + 2, strlen(type + 2) + 1);
+}
+
 // Returns the size of the words that all names start with, such as "Band 1 ",
 // or 0 when all names fit in a strip.
 static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE], int count)
@@ -367,6 +395,60 @@ static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE], int coun
             size = i + 1;
     }
     return size;
+}
+
+// Returns -1 when the track doesn't have the effect.
+static int FindEffect(MediaTrack* track, const GUID* wanted)
+{
+    int count = TrackFX_GetCount(track);
+    for (int i = 0; i < count; i++)
+    {
+        const GUID* guid = TrackFX_GetFXGUID(track, i);
+        if (guid && !memcmp(guid, wanted, sizeof(GUID)))
+            return i;
+    }
+    return -1;
+}
+
+// Finds only effects in the chain of a track, and none on items, in containers or
+// for the input. GetTouchedOrFocusedFX() exists since REAPER 7 and replaces
+// GetFocusedFX2(), which counts the tracks from 1.
+static FocusedEffect GetFocusedEffect()
+{
+    int track = 0; // from 0 for the master track
+    int item = -1;
+    int take = -1;
+    int effect = -1;
+    bool isFocused = false;
+    if (GetTouchedOrFocusedFX)
+    {
+        int state = 0;
+        if (!GetTouchedOrFocusedFX(1, &track, &item, &take, &effect, &state))
+            return {};
+        track++;
+        isFocused = !(state & 1);
+    }
+    else if (GetFocusedFX2)
+    {
+        int state = GetFocusedFX2(&track, &item, &effect);
+        if (!(state & 1))
+            return {};
+        isFocused = !(state & 4);
+    }
+
+    MediaTrack* owner = item < 0 ? CSurf_TrackFromID(track, false) : nullptr;
+    // The numbers of the other effects are higher.
+    if (!owner || effect < 0 || effect >= TrackFX_GetCount(owner))
+        return {};
+    const GUID* guid = TrackFX_GetFXGUID(owner, effect);
+    if (!guid)
+        return {};
+    return {owner, *guid, isFocused};
+}
+
+static bool IsSameEffect(const FocusedEffect* effect, MediaTrack* track, const GUID* guid)
+{
+    return effect->track == track && !memcmp(&effect->guid, guid, sizeof(GUID));
 }
 
 static bool IsPan(int targetType)
@@ -530,6 +612,12 @@ public:
     bool m_flipmode = false; // kept, but without effect, in plug-in mode
     bool m_is_split = false;
 
+    // The track that plug-in mode is on: the last one that was selected, or that had
+    // the last chosen effect.
+    MediaTrack* m_track = nullptr;
+    MediaTrack* m_selected_track = nullptr; // as last seen
+    FocusedEffect m_next_effect = {};       // to show once no fader is touched, if it has a track
+
     // The effect that plug-in mode shows. Its GUID finds it again when the effects
     // change their order.
     MediaTrack* m_effect_track = nullptr;   // null when no effect is shown
@@ -538,7 +626,7 @@ public:
     HWND m_effect_window = nullptr;           // null when it was not opened here
     int m_parameter_page = 0;                 // or the chosen band of an EQ
     Equalizer m_equalizer = {};               // when the effect is one
-    bool m_is_following_eq = false;           // shows the first EQ of the selected track, and not the first effect
+    bool m_is_following_eq = false;           // shows the first EQ of a new track, and not the first effect
     MediaTrack* m_eq_missing_track = nullptr; // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
     signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
@@ -612,14 +700,7 @@ public:
             || !ValidatePtr2(m_effect_project, m_effect_project, "ReaProject*")
             || !ValidatePtr2(m_effect_project, m_effect_track, "MediaTrack*"))
             return -1;
-        int count = TrackFX_GetCount(m_effect_track);
-        for (int i = 0; i < count; i++)
-        {
-            const GUID* guid = TrackFX_GetFXGUID(m_effect_track, i);
-            if (guid && !memcmp(guid, &m_effect_guid, sizeof(GUID)))
-                return i;
-        }
-        return -1;
+        return FindEffect(m_effect_track, &m_effect_guid);
     }
 
     // The one place that decides what a fader or V-Pot controls. The master fader is
@@ -997,25 +1078,133 @@ public:
             }
     }
 
-    // Shows the first effect or EQ of the selected track in plug-in mode, unless
-    // the shown one is still there.
-    void FollowSelectedTrack()
+    bool IsFollowingFocus() const
     {
-        bool isShowing = m_is_default && m_mode == MODE_PLUGIN;
-        MediaTrack* track = isShowing ? GetSelectedTrack2(0, 0, true) : nullptr;
-        if (!track || track != m_effect_track || GetEffectIndex() < 0)
-            ShowEffect(track, track && m_is_following_eq ? FindEq(track) : 0);
+        return !(m_cfg_flags & CONFIG_FLAG_FOLLOW_OFF);
+    }
+
+    // Tells all units when an effect gets the focus, also when it has had it before.
+    // The windows that a unit opens get it too, but they are of the effect that it
+    // shows, which is nothing new.
+    static void ReadFocus()
+    {
+        FocusedEffect last = g_focus;
+        g_focus = GetFocusedEffect();
+        if (!g_focus.isFocused || (last.isFocused && IsSameEffect(&last, g_focus.track, &g_focus.guid)))
+            return;
+        bool isShown = false;
+        for (const CSurf_MCULive* mcu : g_mcu_list)
+            isShown = isShown || IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid);
+        for (CSurf_MCULive* mcu : g_mcu_list)
+            mcu->m_next_effect = isShown ? FocusedEffect() : g_focus;
+    }
+
+    // Decides what plug-in mode shows: an effect of the track that was selected last,
+    // or the effect that got the focus or was chosen on the unit since.
+    void FollowReaper()
+    {
+        ReadFocus();
+        if (m_is_default && m_mode == MODE_PLUGIN)
+        {
+            FollowSelectedTrack();
+            FollowFocusedEffect();
+        }
+        else
+        {
+            m_track = nullptr;
+            m_selected_track = nullptr;
+            m_next_effect = {};
+            ShowEffect(nullptr, -1);
+        }
 
         // After adding or removing a band, or when the effect goes offline or online
         int effect = GetEffectIndex();
         if (effect >= 0 && GetParameterCount(m_effect_track, effect) != m_equalizer.parameterCount)
             ReadEqualizer(effect);
 
-        if (m_eq_missing_track && (m_eq_missing_track != track || m_effect_track))
+        if (m_eq_missing_track && (m_eq_missing_track != m_track || m_effect_track))
         {
             m_eq_missing_track = nullptr;
             m_is_value_display_stale = true;
         }
+    }
+
+    void FollowSelectedTrack()
+    {
+        ReadSelectedTrack();
+        if (m_effect_track != m_track || GetEffectIndex() < 0)
+            ShowEffect(m_track, GetStartEffect());
+    }
+
+    void ReadSelectedTrack()
+    {
+        MediaTrack* selected = GetSelectedTrack2(0, 0, true);
+        bool isNew = selected != m_selected_track;
+        if (isNew || (m_track && !ValidatePtr2(0, m_track, "MediaTrack*")))
+            m_track = selected;
+        if (isNew)
+            m_next_effect = {};
+        m_selected_track = selected;
+    }
+
+    // The effect that a new track starts with, or -1
+    int GetStartEffect() const
+    {
+        if (!m_track)
+            return -1;
+        if (m_is_following_eq)
+            return FindEq(m_track);
+        if (!IsFollowingFocus())
+            return 0;
+        if (g_focus.track == m_track)
+            return FindEffect(m_track, &g_focus.guid);
+        return std::max(TrackFX_GetChainVisible(m_track), 0);
+    }
+
+    void FollowFocusedEffect()
+    {
+        MediaTrack* track = m_next_effect.track;
+        if (!track || IsAnyFaderTouched())
+            return;
+        GUID guid = m_next_effect.guid;
+        m_next_effect = {};
+        if (IsFollowingFocus() && ValidatePtr2(0, track, "MediaTrack*"))
+            ChooseEffect(track, FindEffect(track, &guid));
+    }
+
+    bool IsAnyFaderTouched() const
+    {
+        for (int i = 0; i < STRIP_COUNT; i++)
+            if (IsFaderTouched(i, m_now))
+                return true;
+        return false;
+    }
+
+    // Shows an effect that was chosen on the unit or in REAPER. Changing tracks goes
+    // on with EQs only after an EQ.
+    void ChooseEffect(MediaTrack* track, int index)
+    {
+        if (index < 0)
+            return;
+        m_track = track;
+        m_next_effect = {};
+        ShowEffect(track, index);
+        m_is_following_eq = m_is_following_eq && IsEqShown();
+    }
+
+    // Shows an effect that was chosen on the unit in the FX chain window, when that is
+    // open. "chain_sel" exists since REAPER 7.06, and unlike TrackFX_Show() it leaves
+    // the keyboard focus alone. Only a floating window of the effect would get it.
+    void ShowInChain(MediaTrack* track, int index)
+    {
+        if (!IsFollowingFocus() || index < 0 || TrackFX_GetFloatingWindow(track, index))
+            return;
+        int visible = TrackFX_GetChainVisible(track); // -1 when the window is closed
+        if (visible == -1 || visible == index)
+            return;
+        char text[VALUE_TEXT_SIZE] = "";
+        snprintf(text, sizeof(text), "%d", index);
+        TrackFX_SetNamedConfigParm(track, index, "chain_sel", text);
     }
 
     // Finds out whether the shown effect is an EQ, and what bands it has.
@@ -1038,6 +1227,8 @@ public:
     {
         const GUID* guid = track && index >= 0 ? TrackFX_GetFXGUID(track, index) : nullptr;
         if (!guid && !m_effect_track)
+            return;
+        if (guid && index == GetEffectIndex() && track == m_effect_track)
             return;
 
         ReleaseParameters(true);
@@ -1112,11 +1303,10 @@ public:
 
     void OnEffectSelect(int index)
     {
-        if (m_effect_track && index < TrackFX_GetCount(m_effect_track) && index != GetEffectIndex())
-        {
-            ShowEffect(m_effect_track, index);
-            m_is_following_eq = m_is_following_eq && IsEqShown();
-        }
+        if (!m_effect_track || index >= TrackFX_GetCount(m_effect_track))
+            return;
+        ShowInChain(m_effect_track, index);
+        ChooseEffect(m_effect_track, index);
     }
 
     // The unit whose effect the EQ button is for, or null
@@ -1147,20 +1337,22 @@ public:
             mcu->ShowEq();
     }
 
-    // Shows the first EQ of the selected track, and inserts one when there is none.
+    // Shows the first EQ of the track, and inserts one when there is none.
     void ShowEq()
     {
         m_is_following_eq = true;
-        MediaTrack* track = GetSelectedTrack2(0, 0, true);
-        if (!track)
+        m_next_effect = {};
+        ReadSelectedTrack();
+        if (!m_track)
             return;
-        int index = FindEq(track);
+        int index = FindEq(m_track);
         if (index < 0)
-            index = InsertEq(track, GetEqToInsert(m_cfg_flags));
-        ShowEffect(track, index);
+            index = InsertEq(m_track, GetEqToInsert(m_cfg_flags));
+        ShowInChain(m_track, index);
+        ShowEffect(m_track, index);
         if (index < 0)
         {
-            m_eq_missing_track = track;
+            m_eq_missing_track = m_track;
             m_is_value_display_stale = true;
         }
     }
@@ -1168,11 +1360,13 @@ public:
     // Skips tracks that the mixer doesn't show.
     void SelectNextTrack(int direction)
     {
-        MediaTrack* selected = GetSelectedTrack2(0, 0, true);
-        int id = selected ? std::max(CSurf_TrackToID(selected, true), 0) : 0;
+        int id = m_track ? std::max(CSurf_TrackToID(m_track, true), 0) : 0;
         MediaTrack* track = id + direction > 0 ? CSurf_TrackFromID(id + direction, true) : nullptr;
-        if (track)
-            OnChannelSelect(track, false);
+        if (!track)
+            return;
+        OnChannelSelect(track, false);
+        m_track = track; // also when it was selected already
+        m_next_effect = {};
     }
 
     void OnJogWheel(int value)
@@ -1420,7 +1614,7 @@ public:
 
     void OnMIDIEvent(MIDI_event_t* evt)
     {
-        FollowSelectedTrack(); // it may have changed since the last event
+        FollowReaper(); // something may have changed since the last event
         int status = evt->midi_message[0];
         int data1 = evt->midi_message[1] & 0x7f;
         int data2 = evt->midi_message[2] & 0x7f;
@@ -1617,7 +1811,7 @@ public:
         if (m_midiin)
             ReadInput();
 
-        FollowSelectedTrack();
+        FollowReaper();
         ReleaseParameters(false);
 
         if (m_is_default)
@@ -2346,6 +2540,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             CheckDlgButton(hwndDlg, IDC_CHECK2, BST_CHECKED);
         if (parms[4] & CONFIG_FLAG_EFFECT_WINDOW)
             CheckDlgButton(hwndDlg, IDC_CHECK3, BST_CHECKED);
+        if (!(parms[4] & CONFIG_FLAG_FOLLOW_OFF))
+            CheckDlgButton(hwndDlg, IDC_CHECK4, BST_CHECKED);
         for (int kind = EQ_REAEQ; kind < EQ_KIND_COUNT; kind++)
             SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_ADDSTRING, 0, (LPARAM)GetEqKindName(kind));
         SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_SETCURSEL, GetEqToInsert(parms[4]) - EQ_REAEQ, 0);
@@ -2365,6 +2561,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 cflags |= CONFIG_FLAG_MOTORS_OFF;
             if (IsDlgButtonChecked(hwndDlg, IDC_CHECK3))
                 cflags |= CONFIG_FLAG_EFFECT_WINDOW;
+            if (!IsDlgButtonChecked(hwndDlg, IDC_CHECK4))
+                cflags |= CONFIG_FLAG_FOLLOW_OFF;
             int eq = SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_GETCURSEL, 0, 0);
             if (eq != CB_ERR)
                 cflags |= eq << CONFIG_EQ_SHIFT;
@@ -2652,6 +2850,33 @@ static int SetButtonValue(int device, int button, int value)
     return value;
 }
 
+static const char* defstring_GetEffectName =
+    "int\0int,char*,int\0"
+    "device,textOut,textOut_sz\0"
+    "Gets the track and the effect that the device controls in mode 4 of "
+    "MCULive_GetMode, such as Kick: ReaComp. The type and the maker of the effect are "
+    "left out, unless it was renamed. Empty when the device controls no effect. "
+    "Returns the number of characters, or -1 for an unknown device.";
+
+static int GetEffectName(int device, char* textOut, int textOut_sz)
+{
+    textOut[0] = 0;
+    CSurf_MCULive* mcu = GetSurface(device);
+    if (!mcu)
+        return -1;
+    int effect = mcu->m_is_default ? mcu->GetEffectIndex() : -1;
+    if (effect < 0)
+        return 0;
+    char track[TEXT_SIZE] = "";
+    char name[TEXT_SIZE] = "";
+    GetTrackName(mcu->m_effect_track, track, TEXT_SIZE);
+    GetShortEffectName(mcu->m_effect_track, effect, name);
+    char text[2 * TEXT_SIZE + 2] = "";
+    snprintf(text, sizeof(text), "%s: %s", track, name);
+    snprintf(textOut, textOut_sz, "%s", text);
+    return (int)strlen(text);
+}
+
 static const char* defstring_GetFaderText =
     "int\0int,int,char*,int\0"
     "device,faderIdx,textOut,textOut_sz\0"
@@ -2921,7 +3146,7 @@ static const char* defstring_GetMode =
     "int\0int,bool*,int*\0"
     "device,isFlipOut,eqBandOut\0"
     "Gets what the device controls: 1 = tracks, 2 = sends to the selected track, "
-    "4 = the parameters of an effect on the selected track, "
+    "4 = the parameters of an effect, "
     "0 = nothing, since a script has disabled the default operation, or -1 for "
     "an unknown device. Flip swaps the faders and the V-Pots, and is never on in "
     "mode 4. When the effect in mode 4 is a supported EQ, eqBand is the band on the "
@@ -2998,6 +3223,7 @@ void RegisterAPI()
         API_FUNCTION(GetButtonValue),
         API_FUNCTION(GetDevice),
         API_FUNCTION(GetDisplay),
+        API_FUNCTION(GetEffectName),
         API_FUNCTION(GetEncoderValue),
         API_FUNCTION(GetFaderText),
         API_FUNCTION(GetFaderValue),

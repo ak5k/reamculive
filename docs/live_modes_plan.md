@@ -121,7 +121,7 @@ The unit controls one effect on the selected track, which can also be the master
 
 - With several units, the last one shows the effect and the others stay on tracks, as with Send. Send and Plug-in replace each other there.
 - All parameters are shown, in the plug-in's own order. Rec arm reaches the first 64, and Bank goes on from there.
-- After changing tracks, the first effect is shown. Effects after the eighth can't be reached at first.
+- After changing tracks, the first effect is shown, or the one that is open (step 6). Effects after the eighth can't be reached at first.
 - One step of a V-Pot moves a switch or a stepped parameter by one step, when the plug-in reports its steps.
 - Units without Channel buttons change tracks by going back to Track mode.
 - Unused strips have a blank display and their faders down.
@@ -196,35 +196,42 @@ Seen in REAPER 7.86, and why it is built this way:
 - ReEQ2 2.4 has 16 bands, all off at first, and the first one has 8 dB. The parameters are named `Filter1 Mode`, `Filter1 Frequency` and so on. REAPER shows frequency, Q and slope as plain numbers, such as 50.81, so the extension converts them with the scales in `ReEQ2.jsfx`. A dynamic range only works when `Filter1 Dynamic` is also on. The slope of its bells and shelves is not a parameter.
 - Parameters are found by name and not by number, as the numbers can change between versions.
 
-## Step 6: follow the focused effect
+## Step 6: follow the focused effect (done)
 
 In Plug-in mode, the unit shows the effect whose window the user clicks or opens in REAPER, and an open FX chain window shows the effect that the user chooses on the unit. The last thing that the user did wins.
 
 From REAPER to the unit:
 
-- The unit changes only when another effect gets the focus. Until then, Select, Channel and the EQ button work as before.
+- The unit changes only when an effect gets the focus. An effect that keeps it changes nothing after Select, Channel or the EQ button. Going to the arrange view and clicking the same window again counts as a new focus, and so does closing and opening it.
 - An effect on a track that is not selected is shown too, and the track selection stays as it is. Selecting another track afterwards shows an effect of that track, as before.
+- Channel and the EQ button go on from the track of the shown effect. When that effect is removed, another one of the same track is shown.
 - Closing a window changes nothing on the unit.
-- Plug-in mode starts with the effect that has the focus, or that the FX chain window shows, when it is on the selected track. Otherwise it starts with the first one. The same goes for changing tracks.
-- While a fader is touched, the unit waits with the change until it is released.
+- Plug-in mode starts with the effect that has the focus, or that the FX chain window shows, when it is on the selected track. Otherwise it starts with the first one. The same goes for changing tracks, and when the shown effect is removed. After the EQ button it is always the first EQ.
+- While a fader is touched, the unit waits with the change until it is released. Without a touch sensor that is three seconds after the last move, as elsewhere.
 - Clicking an effect never changes the mode of the unit, as the faders would stop being volumes.
 - After the EQ button, clicking another effect ends EQ, as Select does.
 - Effects on items, input effects and effects in containers are ignored.
+- Units in Track or Sends mode don't follow. When one of several units in Plug-in mode already shows the effect, the others stay where they are.
 
 From the unit to REAPER:
 
-- When the FX chain window of the track is open, choosing an effect on the unit shows it there. A closed window stays closed. This must not count as a new focus and must not take the keyboard focus.
+- When the FX chain window of the track is open, choosing an effect with Select or the EQ button shows it there. A closed window stays closed. This does not count as a new focus and does not take the keyboard focus.
+- It needs REAPER 7.06. In older versions the window stays as it is.
+- An effect with a floating window is not shown in the chain window, as REAPER would then give the focus to the floating window.
 
 Settings and display:
 
 - A checkbox, "Follow focused effect", is on by default, also for old configurations. It turns off both directions.
-- The monitor shows the track and the effect, such as `Kick: ReaComp`, as the effect can be on another track than the selected one. Scripts need one more function for this text.
+- The monitor shows the track and the effect, such as `Kick: ReaComp`, as the effect can be on another track than the selected one. Scripts get this text with `MCULive_GetEffectName`.
 
-API:
+Seen in REAPER 7.86, and why it is built this way:
 
 - `GetTouchedOrFocusedFX(1, ...)` gives the focused effect in REAPER 7 and later. `GetFocusedFX2` is deprecated since then, and is only used in older versions. Neither is required to load the extension: without both, the unit does not follow.
-- Both gave the same effect in REAPER 7.86, in chain and floating windows: at once after opening or changing an effect, still after focusing the arrange view or selecting another track, at the new index after reordering, and nothing after closing. This was tried with a script, and real clicks are still to be checked.
-- `TrackFX_GetChainVisible` tells which effect a chain window shows, and `TrackFX_Show` changes it.
+- Both give the same effect, in chain and floating windows, and tell whether it still has the focus or the user has gone to another window. They give nothing after the window is closed, and nothing for a window in another project tab.
+- The new effect comes a moment after its window got the focus. The unit therefore can't ignore the focus of its own windows right after opening them, but such a window is always of the effect that a unit shows.
+- `TrackFX_Show` takes the keyboard focus from the arrange view when it changes the effect in a chain window. The setting `chain_sel` of `TrackFX_SetNamedConfigParm` does not.
+- Undo keeps the pointers of the tracks and the IDs of the effects, so the unit stays on its effect.
+- REAPER can open the FX chain window when the selected track changes. It opens a moment after the unit has chosen its effect. When the arrange view has the focus, the window can then show another effect than the unit until one of them is chosen. When the window has the focus, the unit follows it, which also ends EQ.
 
 ## Tests
 
@@ -241,7 +248,7 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 5: moving a fader changes the gain of its band and chooses it, and does nothing on a cut or an unused band.
 - Step 5: an inserted EQ has the eight bands, and an EQ that is not installed inserts nothing and shows a message.
 - Step 5: each parameter of the three EQs, with fakes that have the names and ranges seen in REAPER.
-- Step 6: a newly focused effect is shown, the same one again changes nothing after Select, and a touched fader delays the change.
+- Step 6: an effect that gets the focus is shown, one that keeps it changes nothing after Select, and a touched fader delays the change.
 - Step 6: an effect on another track, a closed window, item, input and container effects, both API functions and neither of them, and the setting turned off.
 - Step 6: an open chain window follows the unit, and a closed one stays closed.
 
