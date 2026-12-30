@@ -556,6 +556,9 @@ TEST_F(Surface, FadersSetTheVolumeAndFollowIt)
   EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
   TakeOutput(0);
   units[0]->SetSurfaceVolume(GetFakeTrack(1), pow(10., 12. / 20.));
+  Run();
+  fakeReaper.now += 1.;
+  Run();
   EXPECT_EQ(16383, LastFader(TakeOutput(0), 1));
 }
 
@@ -638,6 +641,134 @@ TEST_F(Surface, MasterFaderReturnsToTheMasterWhenTheOutputTrackIsDeleted)
   fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 10);
   Fader(0, 8, 0);
   EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
+}
+
+// Motors
+
+static int CountFaderMoves(const std::vector<Bytes>& messages, int fader)
+{
+  int count = 0;
+  for (const Bytes& message : messages)
+    if (message[0] == 0xe0 + fader)
+      count++;
+  return count;
+}
+
+TEST_F(Surface, MotorsWaitUntilAValueSettles)
+{
+  StartOneUnit();
+  for (int i = 0; i < 20; i++)
+  {
+    units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5 + 0.02 * i);
+    fakeReaper.now += 0.1;
+    Run();
+  }
+  EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
+
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), pow(10., 12. / 20.));
+  Run();
+  fakeReaper.now += 0.39;
+  Run();
+  EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
+  fakeReaper.now += 0.02;
+  Run();
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(1, CountFaderMoves(messages, 0));
+  EXPECT_EQ(16383, LastFader(messages, 0));
+}
+
+TEST_F(Surface, ABusyFaderDoesNotHoldUpTheOthers)
+{
+  StartOneUnit();
+  units[0]->SetSurfaceVolume(GetFakeTrack(1), 0.001);
+  for (int i = 0; i < 6; i++)
+  {
+    units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5 + 0.02 * i);
+    Run();
+    fakeReaper.now += 0.1;
+  }
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(0, LastFader(messages, 1));
+  EXPECT_EQ(0, CountFaderMoves(messages, 0));
+}
+
+TEST_F(Surface, MotorsStayWhenAValueComesBack)
+{
+  StartOneUnit();
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.1);
+  Run();
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 1.);
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, MovesByHandAreConfirmedAtOnce)
+{
+  StartOneUnit();
+  Button(0, 0x69, PRESS);
+  Fader(0, 1, 5008);
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(1, CountFaderMoves(messages, 1));
+  EXPECT_EQ(5008, LastFader(messages, 1));
+  Button(0, 0x69, RELEASE);
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 1));
+}
+
+TEST_F(Surface, MotorsDoNotPullAgainstAHand)
+{
+  StartOneUnit();
+  Button(0, 0x68, PRESS);
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.001);
+  fakeReaper.now += 5.;
+  Run();
+  EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
+  Button(0, 0x68, RELEASE);
+  EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, BanksAndFlipMoveTheMotorsAtOnce)
+{
+  StartOneUnit();
+  Track(8)->volume = 0.001;
+  Button(0, 0x2f);
+  EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
+  Button(0, 0x32);
+  EXPECT_EQ(8192, LastFader(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, ButtonsOnTheUnitMoveTheMotorsAtOnce)
+{
+  StartOneUnit();
+  api.map(0, 0x51, 40029, false); // undo, which can change any fader
+  Button(0, 0x51);
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.001); // REAPER's response
+  EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
+
+  Button(0, 0x68, PRESS);
+  Button(0, 0x68, RELEASE); // as when touch automation takes over again
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 1.);
+  EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, WithoutADelayMotorsFollowEveryChange)
+{
+  Start({"0 9 0 0 0 0"});
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.001);
+  units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.1);
+  EXPECT_EQ(2, CountFaderMoves(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, MotorDelayIsPartOfTheConfiguration)
+{
+  // Settings from before this option get the default.
+  Start({"0 9 0 0 0", "8 9 1 1 0 250", "16 9 2 2 0 99999", "24 9 3 3 0 -5"});
+  EXPECT_STREQ("0 9 0 0 0 400", units[0]->GetConfigString());
+  EXPECT_STREQ("8 9 1 1 0 250", units[1]->GetConfigString());
+  EXPECT_STREQ("16 9 2 2 0 5000", units[2]->GetConfigString());
+  EXPECT_STREQ("24 9 3 3 0 0", units[3]->GetConfigString());
 }
 
 // Display
@@ -796,7 +927,7 @@ TEST_F(Surface, SplitKeepsTheConfigurationAndTheDeviceNumbers)
 {
   StartTwoUnits();
   Button(0, 0x29);
-  EXPECT_STREQ("8 9 1 1 0", units[1]->GetConfigString());
+  EXPECT_STREQ("8 9 1 1 0 400", units[1]->GetConfigString());
   EXPECT_EQ(2, api.reset(-1));
   EXPECT_EQ(0, api.getDevice(0, 0));
   EXPECT_EQ(1, api.getDevice(1, 0));

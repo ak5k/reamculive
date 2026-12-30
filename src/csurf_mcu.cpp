@@ -44,6 +44,14 @@
 #define TEXT_SIZE 512
 
 #define FADER_MAX 16383.0
+#define FADER_RESOLUTION 16 // units send the upper 10 of the 14 bits
+
+// Motors wait until a value has stopped changing for this long, so that they
+// don't run all the time during automation. 0 turns the delay off.
+#define MOTOR_DELAY_DEFAULT_MS 400
+#define MOTOR_DELAY_MAX_MS 5000
+// For this long after something is done on a unit, they don't wait.
+#define MOTOR_FOLLOW_SECONDS 0.250
 #define VU_BOTTOM 70        // dB below full scale
 #define VU_MAX_LEVEL 12     // 14 turns the clip light on and 15 turns it off
 #define VU_FALL_SECONDS 1.4 // for VU_BOTTOM; they claim 1.8 s
@@ -83,6 +91,9 @@ static int g_split_point_idx = 0; // surface split point device index
 // Set to have the next Run() update all surfaces once, however many changes
 // asked for it.
 static bool g_is_refresh_needed = false;
+
+// Until then the motors of all units move without a delay.
+static double g_motors_follow_until = 0;
 
 // The track that the master fader controls, or null for the master track
 static MediaTrack* g_output_track = nullptr;
@@ -229,13 +240,16 @@ public:
   int m_offset_orig;
   int m_size;
   int m_cfg_flags; // CONFIG_FLAG_FADER_TOUCH_MODE etc
+  int m_motor_delay_ms;
   std::unique_ptr<ThreadedMidiOutput> m_midiout;
   midi_Input* m_midiin = nullptr;
   std::unique_ptr<MidiInbox> m_inbox; // for scripts
 
   double m_now = 0; // when the current Run() started
 
-  int m_vol_lastpos[FADER_COUNT];
+  int m_vol_lastpos[FADER_COUNT]; // where the motors were sent, or -1
+  int m_motor_target[FADER_COUNT] = {};
+  double m_motor_due[FADER_COUNT] = {}; // when to go there, or 0
   int m_pan_lastpos[FADER_COUNT];
   unsigned char m_mackie_lasttime[10];
   int m_mackie_lasttime_mode = -1;
@@ -430,12 +444,22 @@ public:
     }
     m_fader_pos[fader] = value;
 
-    double level = m_flipmode ? int14ToPan(value) : int14ToVol(value);
-    if (m_mode == MODE_SENDS && !isMaster)
+    int idx = -1;
+    bool isSend = m_mode == MODE_SENDS && !isMaster;
+    if (isSend)
     {
-      int idx = GetSendIndex(tr, GetSelectedTrack(0, 0));
+      idx = GetSendIndex(tr, GetSelectedTrack(0, 0));
       if (idx < 0)
         return;
+    }
+
+    // A unit pulls a released fader back to where it was last sent.
+    if (m_midiout)
+      SendMotor(fader, value);
+
+    double level = m_flipmode ? int14ToPan(value) : int14ToVol(value);
+    if (isSend)
+    {
       if (m_flipmode)
         CSurf_OnSendPanChange(tr, idx, level, false);
       else
@@ -620,6 +644,8 @@ public:
     m_fader_has_sensor[fader] = true;
     if (isTouched)
       m_fader_lasttouch[fader] = m_now;
+    else
+      g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
   }
 
   void PassToActions(int button)
@@ -648,6 +674,9 @@ public:
 
     if (!isPressed && m_press_only_buttons[button])
       return;
+
+    if (button < 0x68 || button > 0x70)
+      g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
 
     if (m_button_map[button])
       Main_OnCommand(m_button_map[button], 0);
@@ -719,9 +748,10 @@ public:
   }
 
   CSurf_MCULive(bool ismcuex, int offset, int size, int indev, int outdev,
-                int cfgflags, int* errStats)
+                int cfgflags, int motorDelayMs, int* errStats)
   {
     m_cfg_flags = cfgflags;
+    m_motor_delay_ms = motorDelayMs;
     m_is_mcuex = ismcuex;
     m_offset = offset;
     m_offset_orig = offset;
@@ -801,8 +831,9 @@ public:
 
   const char* GetConfigString() override // string of configuration data
   {
-    snprintf(m_configtmp, sizeof(m_configtmp), "%d %d %d %d %d", m_offset_orig,
-             m_size, m_midi_in_dev, m_midi_out_dev, m_cfg_flags);
+    snprintf(m_configtmp, sizeof(m_configtmp), "%d %d %d %d %d %d",
+             m_offset_orig, m_size, m_midi_in_dev, m_midi_out_dev, m_cfg_flags,
+             m_motor_delay_ms);
     return m_configtmp;
   }
 
@@ -871,8 +902,50 @@ public:
     if (g_is_refresh_needed)
     {
       g_is_refresh_needed = false;
+      g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
       TrackList_UpdateAllExternalSurfaces();
     }
+
+    RunMotors();
+  }
+
+  void RunMotors()
+  {
+    if (!m_midiout || !m_is_default)
+      return;
+    bool isFollowing = m_now < g_motors_follow_until;
+    for (int i = 0; i < FADER_COUNT; i++)
+      if (m_motor_due[i] && !m_fader_touchstate[i] &&
+          (isFollowing || m_now >= m_motor_due[i]))
+        SendMotor(i, m_motor_target[i]);
+  }
+
+  void SendMotor(int fader, int value)
+  {
+    m_vol_lastpos[fader] = value;
+    m_motor_due[fader] = 0;
+    SendFader(fader, value);
+  }
+
+  // Sends the motor there now, or once the value stays the same.
+  void MoveMotor(int fader, int value)
+  {
+    int last = m_vol_lastpos[fader];
+    if (last >= 0 && abs(value - last) < FADER_RESOLUTION)
+    {
+      m_motor_due[fader] = 0;
+      return;
+    }
+    if (m_motor_delay_ms == 0 ||
+        (m_now < g_motors_follow_until && !m_fader_touchstate[fader]))
+    {
+      SendMotor(fader, value);
+      return;
+    }
+    if (m_motor_due[fader] && m_motor_target[fader] == value)
+      return;
+    m_motor_target[fader] = value;
+    m_motor_due[fader] = m_now + m_motor_delay_ms / 1000.;
   }
 
   void SetTrackListChange() override
@@ -887,9 +960,8 @@ public:
         continue;
 
       // clear item
-      m_vol_lastpos[x] = m_flipmode ? panToInt14(0.0) : volToInt14(0.0);
       m_pan_lastpos[x] = -1;
-      SendFader(x, m_vol_lastpos[x]);
+      MoveMotor(x, m_flipmode ? panToInt14(0.0) : volToInt14(0.0));
       SendEncoder(x, m_flipmode ? volToChar(0.0) : panToChar(0.0));
       SendButton(0x08 + x, 0); // reset solo
       SendButton(0x10 + x, 0); // reset mute
@@ -897,15 +969,6 @@ public:
       UpdateMackieDisplay(x * STRIP_TEXT_SIZE, "", STRIP_TEXT_SIZE);
       SetMeterMode(x);
     }
-  }
-
-  void SendVolumeFader(int fader, double volume)
-  {
-    int value = volToInt14(volume);
-    if (m_vol_lastpos[fader] == value)
-      return;
-    m_vol_lastpos[fader] = value;
-    SendFader(fader, value);
   }
 
   void SetSurfaceVolume(MediaTrack* trackid, double volume) override
@@ -922,7 +985,7 @@ public:
     bool isOnMasterFader =
       g_output_track ? trackid == g_output_track : id == MASTER_FADER;
     if (isOnMasterFader && !m_flipmode)
-      SendVolumeFader(MASTER_FADER, volume);
+      MoveMotor(MASTER_FADER, volToInt14(volume));
   }
 
   void ShowVolume(int strip, double volume)
@@ -930,7 +993,7 @@ public:
     if (m_flipmode)
       SendEncoder(strip, volToChar(volume));
     else
-      SendVolumeFader(strip, volume);
+      MoveMotor(strip, volToInt14(volume));
   }
 
   void SetSurfacePan(MediaTrack* trackid, double pan) override
@@ -953,10 +1016,7 @@ public:
       return;
     m_pan_lastpos[id] = value;
     if (m_flipmode)
-    {
-      m_vol_lastpos[id] = value;
-      SendFader(id, value);
-    }
+      MoveMotor(id, value);
     else if (id < STRIP_COUNT)
       SendEncoder(id, value);
   }
@@ -1176,18 +1236,21 @@ public:
   }
 };
 
-static void parseParms(const char* str, int parms[5])
+#define PARM_COUNT 6
+
+static void parseParms(const char* str, int parms[PARM_COUNT])
 {
   parms[0] = 0;
   parms[1] = DEFAULT_SIZE;
   parms[2] = parms[3] = -1;
   parms[4] = 0;
+  parms[5] = MOTOR_DELAY_DEFAULT_MS;
 
   const char* p = str;
   if (p)
   {
     int x = 0;
-    while (x < 5)
+    while (x < PARM_COUNT)
     {
       while (*p == ' ')
         p++;
@@ -1199,6 +1262,7 @@ static void parseParms(const char* str, int parms[5])
     }
   }
   parms[0] = std::max(parms[0], 0);
+  parms[5] = std::clamp(parms[5], 0, MOTOR_DELAY_MAX_MS);
 }
 
 void CSurf_MCULive::RunOutput()
@@ -1371,10 +1435,11 @@ void CSurf_MCULive::RunMeters()
 static IReaperControlSurface*
 createFunc(const char* type_string, const char* configString, int* errStats)
 {
-  int parms[5];
+  int parms[PARM_COUNT];
   parseParms(configString, parms);
   return new CSurf_MCULive(!strcmp(type_string, "MCULIVEEX"), parms[0],
-                           parms[1], parms[2], parms[3], parms[4], errStats);
+                           parms[1], parms[2], parms[3], parms[4], parms[5],
+                           errStats);
 }
 
 // Fills a combo box with "None" and the MIDI devices.
@@ -1411,13 +1476,14 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
   {
   case WM_INITDIALOG:
   {
-    int parms[5];
+    int parms[PARM_COUNT];
     parseParms((const char*)lParam, parms);
     FillDeviceList(hwndDlg, IDC_COMBO2, GetNumMIDIInputs(), GetMIDIInputName,
                    parms[2]);
     FillDeviceList(hwndDlg, IDC_COMBO3, GetNumMIDIOutputs(), GetMIDIOutputName,
                    parms[3]);
     SetDlgItemInt(hwndDlg, IDC_EDIT1, parms[0], TRUE);
+    SetDlgItemInt(hwndDlg, IDC_EDIT2, parms[5], FALSE);
     if (parms[4] & CONFIG_FLAG_FADER_TOUCH_MODE)
       CheckDlgButton(hwndDlg, IDC_CHECK1, BST_CHECKED);
   }
@@ -1425,15 +1491,19 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case WM_USER + 1024:
     if (wParam > 1 && lParam)
     {
-      BOOL isNumber = FALSE;
-      int offset = GetDlgItemInt(hwndDlg, IDC_EDIT1, &isNumber, TRUE);
+      BOOL isOffset = FALSE;
+      BOOL isDelay = FALSE;
+      int offset = GetDlgItemInt(hwndDlg, IDC_EDIT1, &isOffset, TRUE);
+      int delay = GetDlgItemInt(hwndDlg, IDC_EDIT2, &isDelay, FALSE);
       int cflags = 0;
       if (IsDlgButtonChecked(hwndDlg, IDC_CHECK1))
         cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
-      snprintf((char*)lParam, wParam, "%d %d %d %d %d",
-               isNumber ? std::max(offset, 0) : 0, DEFAULT_SIZE,
+      snprintf((char*)lParam, wParam, "%d %d %d %d %d %d",
+               isOffset ? std::max(offset, 0) : 0, DEFAULT_SIZE,
                GetSelectedDevice(hwndDlg, IDC_COMBO2),
-               GetSelectedDevice(hwndDlg, IDC_COMBO3), cflags);
+               GetSelectedDevice(hwndDlg, IDC_COMBO3), cflags,
+               isDelay ? std::clamp(delay, 0, MOTOR_DELAY_MAX_MS)
+                       : MOTOR_DELAY_DEFAULT_MS);
     }
     break;
   }
@@ -1643,8 +1713,10 @@ static const char* defstring_SetDefault =
 static void SetDefault(int device, bool isSet)
 {
   CSurf_MCULive* mcu = GetSurface(device);
-  if (mcu)
-    mcu->m_is_default = isSet;
+  if (!mcu)
+    return;
+  mcu->m_is_default = isSet;
+  memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due));
 }
 
 static const char* defstring_SetDisplay =
