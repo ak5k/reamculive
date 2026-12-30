@@ -11,6 +11,7 @@
 #define EQ_BAND_MAX      24   // of the EQs with a fixed number of bands
 #define EQ_TEXT_SIZE     16   // of the buffers for texts, which have up to 6 characters
 #define EQ_GAIN_RANGE_DB 12.0 // the controls go from minus to plus this
+#define IDENTIFIER_SIZE  4096 // of the buffers for fx_ident, which starts with a path
 
 namespace ReaMCULive
 {

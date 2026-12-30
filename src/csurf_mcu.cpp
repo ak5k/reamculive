@@ -8,6 +8,7 @@
 #include "equalizer.h"
 #include "midi_inbox.h"
 #include "midi_message.h"
+#include "parameter_mapping.h"
 #include "reascript_vararg.hpp"
 #include "resource.h"
 #include "threaded_midi_output.h"
@@ -97,12 +98,6 @@ enum
     MODE_TRACK = 1,
     MODE_SENDS = 2,
     MODE_PLUGIN = 4
-};
-
-enum
-{
-    CONTROL_FADER,
-    CONTROL_ENCODER
 };
 
 // What one fader or V-Pot controls

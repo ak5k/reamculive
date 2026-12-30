@@ -100,6 +100,8 @@ struct FakeReaper
 
     std::map<std::string, std::string> projectState;
     int projectStateWriteCount = 0;
+    std::map<std::string, std::string> state;      // from SetExtState, by section and key
+    std::map<std::string, std::string> savedState; // the part of it in reaper-extstate.ini
     std::map<std::string, void*> registered;
 
     std::vector<int> commands;       // from Main_OnCommand
@@ -128,6 +130,9 @@ extern FakeReaper fakeReaper;
 
 void ResetFakeReaper(int trackCount);
 MediaTrack* GetFakeTrack(int index);
+
+// Reads the saved state again, as REAPER does when it starts.
+void RestartFakeReaper();
 
 // What the user does with the mouse
 void ClickFakeEffect(int track, int effect);        // in its own window, which opens when it is closed

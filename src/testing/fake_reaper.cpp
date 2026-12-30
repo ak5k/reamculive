@@ -241,6 +241,65 @@ static int FakeSetProjExtState(ReaProject*, const char*, const char* key, const 
     return 1;
 }
 
+// REAPER doesn't distinguish A to Z from a to z in keys.
+static std::string GetStateName(const char* section, const char* key)
+{
+    std::string name = std::string(section) + "\n" + key;
+    for (char& c : name)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    return name;
+}
+
+static const char* FakeGetExtState(const char* section, const char* key)
+{
+    std::map<std::string, std::string>::const_iterator found = fakeReaper.state.find(GetStateName(section, key));
+    return found == fakeReaper.state.end() ? "" : found->second.c_str();
+}
+
+static void FakeSetExtState(const char* section, const char* key, const char* value, bool isSaved)
+{
+    fakeReaper.state[GetStateName(section, key)] = value;
+    if (isSaved)
+        fakeReaper.savedState[GetStateName(section, key)] = value;
+}
+
+static void FakeDeleteExtState(const char* section, const char* key, bool isSaved)
+{
+    fakeReaper.state.erase(GetStateName(section, key));
+    if (isSaved)
+        fakeReaper.savedState.erase(GetStateName(section, key));
+}
+
+static std::string Trim(const std::string& text)
+{
+    size_t first = text.find_first_not_of(" \t");
+    size_t last = text.find_last_not_of(" \t");
+    return first == std::string::npos ? "" : text.substr(first, last - first + 1);
+}
+
+// Some keys come back changed or not at all, as each entry is a line of an ini file.
+void RestartFakeReaper()
+{
+    fakeReaper.state.clear();
+    for (const std::pair<const std::string, std::string>& entry : fakeReaper.savedState)
+    {
+        size_t sectionSize = entry.first.find('\n');
+        std::string section = entry.first.substr(0, sectionSize);
+        std::string lines = entry.first.substr(sectionSize + 1) + "=" + entry.second;
+        for (size_t end = 0; end != std::string::npos; lines.erase(0, end + 1))
+        {
+            end = lines.find('\n');
+            std::string line = Trim(lines.substr(0, end));
+            size_t keySize = line.find('=');
+            if (keySize == std::string::npos || keySize == 0 || line[0] == ';' || line[0] == '[')
+                continue;
+            fakeReaper.state[section + "\n" + Trim(line.substr(0, keySize))] = Trim(line.substr(keySize + 1));
+        }
+    }
+    fakeReaper.savedState = fakeReaper.state;
+}
+
 static MediaTrack* FakeTrackFromID(int index, bool)
 {
     if (index == 0)
@@ -1042,6 +1101,9 @@ void ResetFakeReaper(int trackCount)
     FAKE(stringToGuid, FakeStringToGuid);
     FAKE(GetProjExtState, FakeGetProjExtState);
     FAKE(SetProjExtState, FakeSetProjExtState);
+    FAKE(GetExtState, FakeGetExtState);
+    FAKE(SetExtState, FakeSetExtState);
+    FAKE(DeleteExtState, FakeDeleteExtState);
     FAKE(CSurf_TrackFromID, FakeTrackFromID);
     FAKE(CSurf_TrackToID, FakeTrackToID);
     FAKE(CSurf_NumTracks, FakeNumTracks);

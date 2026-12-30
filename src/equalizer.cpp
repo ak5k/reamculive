@@ -14,7 +14,6 @@
 #define PARAMETERS_IN_BAND 3 // of ReaEQ: frequency, gain and bandwidth
 #define REAEQ_BELLS        2 // all kinds of bells, for TrackFX_SetEQParam()
 #define NAME_SIZE          512
-#define IDENTIFIER_SIZE    4096 // starts with a path
 #define GAIN_STEP_DB       0.5
 #define START_BAND_COUNT   8  // of an inserted EQ
 #define FACTORY_PRESET     -2 // for TrackFX_SetPresetByIndex()
