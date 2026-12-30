@@ -692,6 +692,7 @@ static void FakeShowEffect(MediaTrack* track, int index, int flag)
 }
 
 // The chain window doesn't get the focus, but a floating window of the effect does.
+// When the chain window had it last, REAPER 7.86 has no focused effect after this.
 static void SelectInChain(MediaTrack* track, int index)
 {
     int last = FakeVisibleInChain(track);

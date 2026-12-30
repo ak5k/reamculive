@@ -153,7 +153,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
 
     // The sources check for these before they call them.
     const ApiImport optionalImports[] = {
-        OPTIONAL_API(GetFocusedFX2),         // until REAPER 6
+        OPTIONAL_API(GetFocusedFX2),         // for versions before REAPER 7
         OPTIONAL_API(GetTouchedOrFocusedFX), // since REAPER 7
     };
     for (const ApiImport& import : optionalImports)

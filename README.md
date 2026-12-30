@@ -54,7 +54,7 @@ To assign an action to a button with a function, such as Play, a script can pass
 
 ### Plug-in mode
 
-The unit controls one effect on the selected track. It starts with the first one, or with the one that is [open in REAPER](#following-the-focused-effect). For effects on the master track, select it in REAPER.
+The unit controls one effect. It starts with the first one on the selected track, or with the one that is [open in REAPER](#following-the-focused-effect), and shows the effect that you click there. Select the master track in REAPER, or click one of its effects.
 
 | Control | Function in plug-in mode |
 | --- | --- |
@@ -82,6 +82,7 @@ Click or open the window of an effect in REAPER, or choose an effect in an FX ch
 * After Select or another track, go to another window and click the effect again to get it back. Closing a window changes nothing.
 * While a fader is touched, the unit waits until you release it.
 * An open FX chain window shows the effect that you choose with Select or the EQ button, unless the effect has a floating window. This needs REAPER 7.06 or later. A closed window stays closed.
+* When REAPER is set to open the FX chain window of a new track and that window has the focus, the unit shows the effect in it, also after the EQ button.
 * Clicking an effect never turns plug-in mode on. Effects on items, input effects and effects in containers are ignored.
 
 Turn off "Follow focused effect" in the settings of the control surface to stop both the unit and the FX chain window from following.

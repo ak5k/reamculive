@@ -104,7 +104,7 @@ V-Pots send steps and not positions, so they never jump.
 
 ## Step 4: Plug-in mode (done)
 
-The unit controls one effect on the selected track, which can also be the master track. The master track has no Select button, so it is selected in REAPER.
+The unit controls one effect on the selected track, or the one that has the focus in REAPER (step 6). The track can also be the master track, which has no Select button, so it is selected in REAPER.
 
 | Control | Function |
 | --- | --- |
@@ -127,7 +127,7 @@ The unit controls one effect on the selected track, which can also be the master
 - Unused strips have a blank display and their faders down.
 - A checkbox in the settings of the control surface, "Open effect window in plug-in mode", is off by default. When it is on, the window of the current effect opens in Plug-in mode. Choosing another effect or leaving the mode closes it, but windows that the user opened stay open.
 - A flip from before has no effect in Plug-in mode, and comes back with the tracks or sends.
-- When the shown effect is removed, the first one is shown. When the effects change their order, the unit stays on the same effect.
+- When the shown effect is removed, the first one is shown, or the one that is open (step 6). When the effects change their order, the unit stays on the same effect.
 - An effect that is offline has blank strips, as REAPER gives no values for it.
 - With several units in Plug-in mode, which only a script can set up, each one has its own effect and page.
 
@@ -140,13 +140,13 @@ Seen in REAPER 7.86, and why it is built this way:
 
 ## Step 5: EQ (done)
 
-The EQ button shows the first supported EQ of the selected track in Plug-in mode. The supported EQs are ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson, "nitsuj").
+The EQ button shows the first supported EQ of the selected track, or of the track of the shown effect (step 6), in Plug-in mode. The supported EQs are ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson, "nitsuj").
 
 - When the track has none, the button inserts one at the end of the effect chain. This can be undone.
 - A setting chooses which EQ is inserted: ReaEQ (default), Pro-Q 4 or ReEQ2.
 - After changing tracks, the first EQ of the new track is shown. Nothing is inserted then: the strips stay blank until the EQ button is pressed.
 - When an EQ is shown, pressing the button again goes back to tracks, however the EQ was reached.
-- Choosing another effect with Select ends this: after that, changing tracks shows the first effect, as in Plug-in mode.
+- Choosing another effect with Select ends this: after that, changing tracks works as in Plug-in mode.
 - These EQs have the same layout when they are reached with the Plug-in button.
 
 A page is one band, with its eight most common parameters on the V-Pots. Rec arm chooses band 1 to 8, and Bank goes to the previous or next band. Select, Mute and Channel work as in Plug-in mode.
@@ -204,7 +204,7 @@ From REAPER to the unit:
 
 - The unit changes only when an effect gets the focus. An effect that keeps it changes nothing after Select, Channel or the EQ button. Going to the arrange view and clicking the same window again counts as a new focus, and so does closing and opening it.
 - An effect on a track that is not selected is shown too, and the track selection stays as it is. Selecting another track afterwards shows an effect of that track, as before.
-- Channel and the EQ button go on from the track of the shown effect. When that effect is removed, another one of the same track is shown.
+- Channel and the EQ button go on from the track of the shown effect. Selecting a track on another unit goes to that track, also when it was selected already. When that effect is removed, another one of the same track is shown.
 - Closing a window changes nothing on the unit.
 - Plug-in mode starts with the effect that has the focus, or that the FX chain window shows, when it is on the selected track. Otherwise it starts with the first one. The same goes for changing tracks, and when the shown effect is removed. After the EQ button it is always the first EQ.
 - While a fader is touched, the unit waits with the change until it is released. Without a touch sensor that is three seconds after the last move, as elsewhere.
@@ -228,8 +228,9 @@ Seen in REAPER 7.86, and why it is built this way:
 
 - `GetTouchedOrFocusedFX(1, ...)` gives the focused effect in REAPER 7 and later. `GetFocusedFX2` is deprecated since then, and is only used in older versions. Neither is required to load the extension: without both, the unit does not follow.
 - Both give the same effect, in chain and floating windows, and tell whether it still has the focus or the user has gone to another window. They give nothing after the window is closed, and nothing for a window in another project tab.
-- The new effect comes a moment after its window got the focus. The unit therefore can't ignore the focus of its own windows right after opening them, but such a window is always of the effect that a unit shows.
+- The new effect comes a moment after its window got the focus, up to 70 ms. The unit therefore can't ignore the focus of its own windows right after opening them, but such a window is always of the effect that a unit shows.
 - `TrackFX_Show` takes the keyboard focus from the arrange view when it changes the effect in a chain window. The setting `chain_sel` of `TrackFX_SetNamedConfigParm` does not.
+- All this was tried with a script that activates windows and sends them clicks. A real mouse is still to be checked.
 - Undo keeps the pointers of the tracks and the IDs of the effects, so the unit stays on its effect.
 - REAPER can open the FX chain window when the selected track changes. It opens a moment after the unit has chosen its effect. When the arrange view has the focus, the window can then show another effect than the unit until one of them is chosen. When the window has the focus, the unit follows it, which also ends EQ.
 

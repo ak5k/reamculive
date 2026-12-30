@@ -134,6 +134,7 @@ protected:
         fakeReaper.surfaces.clear();
         for (IReaperControlSurface* unit : units)
             delete unit;
+        units.clear();
     }
 
     void Run()
@@ -3170,7 +3171,6 @@ TEST_F(EqMode, ButtonsShowTheFirstEqAndGoBack)
         EXPECT_EQ(0, LastValue(messages, 0x90, 0x2c));
         EXPECT_EQ(0, LastValue(messages, 0x90, 0x5f));
         TearDown();
-        units.clear();
     }
 }
 
@@ -3192,7 +3192,6 @@ TEST_F(EqMode, ButtonInsertsTheEqOfTheSetting)
         Button(0, EQ);
         EXPECT_EQ(1, GetMode(0));
         TearDown();
-        units.clear();
     }
 }
 
@@ -3622,12 +3621,13 @@ TEST_F(FocusMode, ScriptsReadTheTrackAndTheEffect)
         {"VST3: Pro-Q 4 (FabFilter)", "1: Pro-Q 4"},
         {"JS: Delay w/Stereo Bounce", "1: Delay w/Stereo Bounce"},
         {"VSTi: Two (Mono) (Maker)", "1: Two (Mono)"},
+        {"VSTi: EZdrummer 3 (Toontrack) (32 out)", "1: EZdrummer 3"},
         {"Video processor", "1: Video processor"},
         {"(odd)", "1: (odd)"},
         {"", "1: "}
     };
     FakeEffect* effect = &Track(0)->effects[0];
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
     {
         effect->name = names[i][0];
         EXPECT_EQ(names[i][1], GetEffectName(0));
@@ -3668,7 +3668,6 @@ TEST_F(FocusMode, ClickedEffectIsShownAlsoOnAnotherTrack)
         EXPECT_TRUE(Track(0)->isSelected);
         EXPECT_FALSE(Track(1)->isSelected);
         TearDown();
-        units.clear();
     }
 }
 
@@ -3792,6 +3791,14 @@ TEST_F(FocusMode, ATouchedFaderDelaysTheChange)
     Button(0, 0x6a, RELEASE);
     EXPECT_EQ("4: Comp", GetEffectName(0));
 
+    Click(0, 0);
+    Button(0, 0x6a, PRESS);
+    Click(0, 1);
+    Select(0);
+    Button(0, 0x6a, RELEASE);
+    EXPECT_EQ("1: B", GetEffectName(0)) << "selecting its track doesn't change that";
+    Select(3);
+
     Button(0, 0x6a, PRESS);
     Click(0, 1);
     Track(0)->effects.erase(Track(0)->effects.begin() + 1);
@@ -3837,7 +3844,6 @@ TEST_F(FocusMode, OtherEffectsThanThoseOfATrackAreIgnored)
         Click(1, 1);
         EXPECT_EQ("2: E", GetEffectName(0)) << "the effect of the track has the focus again";
         TearDown();
-        units.clear();
     }
 }
 
@@ -3855,7 +3861,6 @@ TEST_F(FocusMode, EffectsOnTheMasterTrackAreShown)
         Wait(0.05);
         EXPECT_EQ("MASTER: M", GetEffectName(0));
         TearDown();
-        units.clear();
     }
 }
 
@@ -4006,8 +4011,22 @@ TEST_F(FocusMode, UnitsKeepTheirEffectWhenAnotherUnitOpensAWindow)
     Click(1, 0);
     EXPECT_EQ("2: D", GetEffectName(0));
     EXPECT_EQ("1: A", GetEffectName(1)) << "waits, as its fader is touched";
+    Button(0, 0x19);
+    Wait(1.);
+    EXPECT_EQ("2: E", GetEffectName(0)) << "opens its window";
     Button(1, 0x6a, RELEASE);
-    EXPECT_EQ("2: D", GetEffectName(1));
+    EXPECT_EQ("2: D", GetEffectName(1)) << "the change is not lost";
+}
+
+TEST_F(FocusMode, SelectOnAnotherUnitGoesBackToTheSelectedTrack)
+{
+    StartWithTracks({"0 9 0 0 0", "8 9 1 1 0"});
+    Button(0, PLUGIN); // a split
+    Click(1, 1);
+    EXPECT_EQ("2: E", GetEffectName(1));
+    Button(0, 0x18); // the first track, which is still selected
+    Wait(0.05);
+    EXPECT_EQ("1: A", GetEffectName(1));
 }
 
 TEST_F(FocusMode, ChannelButtonsGoOnFromTheShownTrack)

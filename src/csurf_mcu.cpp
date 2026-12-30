@@ -359,6 +359,14 @@ static int GetParameterCount(MediaTrack* track, int effect)
     return TrackFX_GetOffline(track, effect) ? 0 : TrackFX_GetNumParams(track, effect);
 }
 
+// Removes the last word in brackets, such as "(Cockos)", when something is before it.
+static void CutLastBrackets(char* name)
+{
+    char* bracket = strrchr(name, '(');
+    if (bracket && bracket - name > 1 && bracket[-1] == ' ')
+        bracket[-1] = 0;
+}
+
 // Gets "ReaComp" for "VST: ReaComp (Cockos)", or the name that the user gave it.
 static void GetShortEffectName(MediaTrack* track, int effect, char name[TEXT_SIZE])
 {
@@ -367,9 +375,9 @@ static void GetShortEffectName(MediaTrack* track, int effect, char name[TEXT_SIZ
     TrackFX_GetNamedConfigParm(track, effect, "fx_name", original, TEXT_SIZE);
     if (strcmp(name, original))
         return;
-    char* maker = strrchr(name, '(');
-    if (maker && maker - name > 1 && maker[-1] == ' ')
-        maker[-1] = 0;
+    if (strstr(name, " out)")) // the number of outputs, such as "(32 out)"
+        CutLastBrackets(name);
+    CutLastBrackets(name); // the maker
     const char* type = strstr(name, ": ");
     if (type)
         memmove(name, type + 2, strlen(type + 2) + 1);
@@ -437,7 +445,8 @@ static FocusedEffect GetFocusedEffect()
     }
 
     MediaTrack* owner = item < 0 ? CSurf_TrackFromID(track, false) : nullptr;
-    // The numbers of the other effects are higher.
+    // Effects for the input have 0x1000000 added to their number, and effects in
+    // containers 0x2000000.
     if (!owner || effect < 0 || effect >= TrackFX_GetCount(owner))
         return {};
     const GUID* guid = TrackFX_GetFXGUID(owner, effect);
@@ -626,7 +635,7 @@ public:
     HWND m_effect_window = nullptr;           // null when it was not opened here
     int m_parameter_page = 0;                 // or the chosen band of an EQ
     Equalizer m_equalizer = {};               // when the effect is one
-    bool m_is_following_eq = false;           // shows the first EQ of a new track, and not the first effect
+    bool m_is_following_eq = false;           // a new track starts with its first EQ, whatever is open
     MediaTrack* m_eq_missing_track = nullptr; // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
     signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
@@ -1083,9 +1092,9 @@ public:
         return !(m_cfg_flags & CONFIG_FLAG_FOLLOW_OFF);
     }
 
-    // Tells all units when an effect gets the focus, also when it has had it before.
+    // Tells the units when an effect gets the focus, also when it has had it before.
     // The windows that a unit opens get it too, but they are of the effect that it
-    // shows, which is nothing new.
+    // shows. The other units therefore stay where they are when one shows the effect.
     static void ReadFocus()
     {
         FocusedEffect last = g_focus;
@@ -1096,7 +1105,12 @@ public:
         for (const CSurf_MCULive* mcu : g_mcu_list)
             isShown = isShown || IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid);
         for (CSurf_MCULive* mcu : g_mcu_list)
-            mcu->m_next_effect = isShown ? FocusedEffect() : g_focus;
+        {
+            if (!isShown)
+                mcu->m_next_effect = g_focus;
+            else if (IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid))
+                mcu->m_next_effect = {};
+        }
     }
 
     // Decides what plug-in mode shows: an effect of the track that was selected last,
@@ -1142,7 +1156,7 @@ public:
         bool isNew = selected != m_selected_track;
         if (isNew || (m_track && !ValidatePtr2(0, m_track, "MediaTrack*")))
             m_track = selected;
-        if (isNew)
+        if (isNew && m_next_effect.track != selected)
             m_next_effect = {};
         m_selected_track = selected;
     }
@@ -1158,7 +1172,7 @@ public:
             return 0;
         if (g_focus.track == m_track)
             return FindEffect(m_track, &g_focus.guid);
-        return std::max(TrackFX_GetChainVisible(m_track), 0);
+        return std::max(TrackFX_GetChainVisible(m_track), 0); // negative when it shows none
     }
 
     void FollowFocusedEffect()
@@ -1194,7 +1208,8 @@ public:
 
     // Shows an effect that was chosen on the unit in the FX chain window, when that is
     // open. "chain_sel" exists since REAPER 7.06, and unlike TrackFX_Show() it leaves
-    // the keyboard focus alone. Only a floating window of the effect would get it.
+    // the keyboard focus alone. An effect with a floating window is left out, as REAPER
+    // would give the focus to that window.
     void ShowInChain(MediaTrack* track, int index)
     {
         if (!IsFollowingFocus() || index < 0 || TrackFX_GetFloatingWindow(track, index))
@@ -1362,11 +1377,8 @@ public:
     {
         int id = m_track ? std::max(CSurf_TrackToID(m_track, true), 0) : 0;
         MediaTrack* track = id + direction > 0 ? CSurf_TrackFromID(id + direction, true) : nullptr;
-        if (!track)
-            return;
-        OnChannelSelect(track, false);
-        m_track = track; // also when it was selected already
-        m_next_effect = {};
+        if (track)
+            OnChannelSelect(track, false);
     }
 
     void OnJogWheel(int value)
@@ -1415,6 +1427,11 @@ public:
     {
         if (!isDoubleClick)
             SetOnlyTrackSelected(tr);
+        for (CSurf_MCULive* mcu : g_mcu_list) // for plug-in mode, also when it was selected already
+        {
+            mcu->m_track = tr;
+            mcu->m_next_effect = {};
+        }
         // this will automatically update the surface
         CSurf_OnSelectedChange(tr, isDoubleClick ? -1 : 1);
         RefreshSends();
@@ -2856,7 +2873,7 @@ static const char* defstring_GetEffectName =
     "Gets the track and the effect that the device controls in mode 4 of "
     "MCULive_GetMode, such as Kick: ReaComp. The type and the maker of the effect are "
     "left out, unless it was renamed. Empty when the device controls no effect. "
-    "Returns the number of characters, or -1 for an unknown device.";
+    "Returns the size of the whole text in bytes, or -1 for an unknown device.";
 
 static int GetEffectName(int device, char* textOut, int textOut_sz)
 {
