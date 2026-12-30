@@ -172,6 +172,21 @@ static int dbToMeterLevel(double db)
   return (int)std::clamp(level, 0.0, (double)VU_MAX_LEVEL);
 }
 
+// Copies up to `size` characters and returns their number. Characters that the
+// display doesn't have become question marks.
+static int CopyDisplayText(char* out, const char* text, int size)
+{
+  int length = 0;
+  for (; *text && length < size; text++)
+  {
+    unsigned char c = (unsigned char)*text;
+    if ((c & 0xc0) == 0x80) // inside a UTF-8 character
+      continue;
+    out[length++] = c < 0x80 ? *text : '?';
+  }
+  return length;
+}
+
 static int GetSendIndex(MediaTrack* src, MediaTrack* dst)
 {
   if (!dst)
@@ -313,8 +328,7 @@ public:
     m_midiout->Send(0xb0, 0x40 + 10, '0' + (offset + 1) % 10);
   }
 
-  // Writes the text, padded with spaces to `pad` characters. Characters that
-  // the display doesn't have become question marks.
+  // Writes the text, padded with spaces to `pad` characters.
   void UpdateMackieDisplay(int pos, const char* text, int pad)
   {
     if (!m_midiout || !text || pos < 0 || pos >= DISPLAY_SIZE)
@@ -322,14 +336,7 @@ public:
     pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
 
     unsigned char data[2 + DISPLAY_SIZE] = {0x12, (unsigned char)pos};
-    int length = 0;
-    for (; *text && length < pad; text++)
-    {
-      unsigned char c = (unsigned char)*text;
-      if ((c & 0xc0) == 0x80) // inside a UTF-8 character
-        continue;
-      data[2 + length++] = c < 0x80 ? c : '?';
-    }
+    int length = CopyDisplayText((char*)data + 2, text, pad);
     while (length < pad)
       data[2 + length++] = ' ';
     SendSysex(data, 2 + length);
@@ -999,17 +1006,11 @@ public:
     if (id < 0 || id >= STRIP_COUNT)
       return;
 
-    int pos = id * STRIP_TEXT_SIZE;
-    if (title[0])
-    {
-      // the last character separates the strips
-      UpdateMackieDisplay(pos, title, STRIP_TEXT_SIZE - 1);
-      UpdateMackieDisplay(pos + STRIP_TEXT_SIZE - 1, "", 1);
-      return;
-    }
-    char number[32] = "";
-    snprintf(number, sizeof(number), "  %02d", CSurf_TrackToID(trackid, true));
-    UpdateMackieDisplay(pos, number, STRIP_TEXT_SIZE);
+    // the last character separates the strips
+    char text[32] = "";
+    if (!CopyDisplayText(text, title, STRIP_TEXT_SIZE - 1))
+      snprintf(text, sizeof(text), "  %02d", CSurf_TrackToID(trackid, true));
+    UpdateMackieDisplay(id * STRIP_TEXT_SIZE, text, STRIP_TEXT_SIZE);
   }
 
   bool GetTouchState(MediaTrack* trackid, int isPan) override

@@ -525,7 +525,7 @@ TEST_F(Surface, OnlyTheUnitsOwnSysexResetsIt)
   EXPECT_EQ("", LastText(TakeOutput(0), 0));
   Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0x59, 0x5a, 0x57, 0x18,
               0x61, 0x05, 0x57, 0x18, 0x61, 0x05, 0xf7});
-  EXPECT_EQ("Track ", LastText(TakeOutput(0), 0));
+  EXPECT_EQ("Track  ", LastText(TakeOutput(0), 0));
 }
 
 // Faders
@@ -625,12 +625,21 @@ TEST_F(Surface, MasterFaderReturnsToTheMasterWhenTheOutputTrackIsDeleted)
 
 // Display
 
+TEST_F(Surface, TrackNameIsOneMessageOfSevenCharacters)
+{
+  StartOneUnit(2);
+  units[0]->SetTrackTitle(GetFakeTrack(1), "Vocals lead");
+  EXPECT_EQ((std::vector<Bytes>{{0xf0, 0x00, 0x00, 0x66, 0x14, 0x12, 0x07, 'V',
+                                 'o', 'c', 'a', 'l', 's', ' ', 0xf7}}),
+            TakeOutput(0));
+}
+
 TEST_F(Surface, TrackNamesAreSentAsMidiData)
 {
   StartOneUnit(2);
   units[0]->SetTrackTitle(GetFakeTrack(0), "K\xc3\xa4sikirja");
   std::vector<Bytes> messages = TakeOutput(0);
-  EXPECT_EQ("K?siki", LastText(messages, 0));
+  EXPECT_EQ("K?siki ", LastText(messages, 0));
   for (const Bytes& message : messages)
     for (int i = 1; i < (int)message.size() - 1; i++)
       EXPECT_LT(message[i], 0x80);
