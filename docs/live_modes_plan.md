@@ -94,7 +94,7 @@ A fader without a motor would make the value jump on its first move after a bank
 - This needs no list of bank and mode changes, and also covers values that change in REAPER.
 - A difference of one of 128 steps is allowed, as cheap faders have few steps.
 - While the position is unknown, such as after a start, only a move to the value counts.
-- An ignored fader does not count as touched, as REAPER would write automation for it.
+- A fader counts as touched only after a move that counted, as REAPER writes automation for a touched fader.
 - The monitor shows `^` or `v` next to a value when the fader has to go up or down to reach it, and `?` while the position is unknown. `MCULive_GetFaderText` adds the mark.
 
 A change of the setting takes effect at once, without a restart: REAPER creates the surface again.

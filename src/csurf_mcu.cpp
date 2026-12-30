@@ -59,9 +59,9 @@
 #define VU_MAX_LEVEL         12  // 14 turns the clip light on and 15 turns it off
 #define VU_FALL_SECONDS      1.4 // for VU_BOTTOM; they claim 1.8 s
 
-// The first versions also saved 2 and 4, for other options.
+// Old configurations can also have 2 and 4 set, which mean nothing now.
 #define CONFIG_FLAG_FADER_TOUCH_MODE 1
-#define CONFIG_FLAG_NO_MOTORS        8 // or motors that stay still
+#define CONFIG_FLAG_MOTORS_OFF       8
 
 #define DOUBLE_CLICK_SECONDS         0.250
 #define FAKE_TOUCH_SECONDS           3.0
@@ -323,7 +323,8 @@ public:
     bool m_is_split = false;
 
     int m_fader_pos[FADER_COUNT] = {};
-    int m_known_pos[FADER_COUNT]; // also after ignored moves, or -1
+    int m_known_pos[FADER_COUNT]; // where each fader is, touched or not, or -1
+    bool m_is_picked_up[FADER_COUNT] = {}; // the last move since a touch counted
     bool m_fader_touchstate[FADER_COUNT] = {};
     bool m_fader_has_sensor[FADER_COUNT] = {}; // has sent touch messages
     double m_fader_lasttouch[FADER_COUNT] = {};
@@ -399,22 +400,22 @@ public:
         return m_flipmode ? panToInt14(pan) : volToInt14(volume);
     }
 
-    // Soft pickup: a fader without a motor controls its value when it is there or
-    // passes it on the way between two known positions.
-    bool IsPickedUp(int fader, int from, int to) const
+    // Whether the value of a fader is between two positions, which is where a
+    // fader takes over with the motors off
+    bool IsValueBetween(int fader, int from, int to) const
     {
         int pos = GetValuePos(fader);
         return from >= 0 && pos >= 0 && pos >= std::min(from, to) - PICKUP_TOLERANCE
             && pos <= std::max(from, to) + PICKUP_TOLERANCE;
     }
 
-    // Writes the value of a fader. Without a motor, a mark shows which way the
+    // Writes the value of a fader. With the motors off, a mark shows which way the
     // fader has to go to reach it.
     void GetFaderText(int fader, char text[VALUE_TEXT_SIZE]) const
     {
         GetValueText(fader, m_flipmode, text);
         int pos = m_known_pos[fader];
-        if (!text[0] || HasMotors() || IsPickedUp(fader, pos, pos))
+        if (!text[0] || AreMotorsOn() || IsValueBetween(fader, pos, pos))
             return;
         if (pos < 0)
             AddPickupMark(text, '?');
@@ -422,9 +423,9 @@ public:
             AddPickupMark(text, pos < GetValuePos(fader) ? '^' : 'v');
     }
 
-    bool HasMotors() const
+    bool AreMotorsOn() const
     {
-        return !(m_cfg_flags & CONFIG_FLAG_NO_MOTORS);
+        return !(m_cfg_flags & CONFIG_FLAG_MOTORS_OFF);
     }
 
     void SendFader(int fader, int value)
@@ -545,7 +546,7 @@ public:
 
         // A unit pulls a released fader back to where it was last sent, so a motor
         // that has to stay still needs every move, whatever comes of it.
-        if (!HasMotors() && m_midiout)
+        if (!AreMotorsOn() && m_midiout)
             SendFader(fader, value);
 
         bool isIgnored = (m_cfg_flags & CONFIG_FLAG_FADER_TOUCH_MODE) && !m_fader_touchstate[fader];
@@ -555,7 +556,7 @@ public:
             if (!isIgnored && m_fader_pos[fader] != value)
             {
                 m_fader_pos[fader] = value;
-                if (HasMotors() && m_midiout)
+                if (AreMotorsOn() && m_midiout)
                     SendFader(fader, value); // keeps the motor where the user put it
             }
             return;
@@ -569,11 +570,12 @@ public:
             return;
         if (isIgnored)
         {
-            m_repos_faders = HasMotors();
+            m_repos_faders = AreMotorsOn();
             return;
         }
         m_fader_pos[fader] = value;
-        if (!HasMotors() && !IsPickedUp(fader, lastPos, value))
+        m_is_picked_up[fader] = AreMotorsOn() || IsValueBetween(fader, lastPos, value);
+        if (!m_is_picked_up[fader])
             return;
 
         int idx = -1;
@@ -586,7 +588,7 @@ public:
             idx = GetSurfaceSendIndex(tr, idx);
         }
 
-        if (HasMotors() && m_midiout)
+        if (AreMotorsOn() && m_midiout)
             SendMotor(fader, value);
 
         double level = m_flipmode ? int14ToPan(value) : int14ToVol(value);
@@ -765,6 +767,7 @@ public:
     {
         m_fader_touchstate[fader] = isTouched;
         m_fader_has_sensor[fader] = true;
+        m_is_picked_up[fader] = false;
         if (isTouched)
             m_fader_lasttouch[fader] = m_now;
         else
@@ -1069,7 +1072,7 @@ public:
     // Sends the motor there now, or once the value stays the same.
     void MoveMotor(int fader, int value)
     {
-        if (!HasMotors())
+        if (!AreMotorsOn())
             return;
         int last = m_vol_lastpos[fader];
         if (last >= 0 && abs(value - last) < FADER_RESOLUTION)
@@ -1237,13 +1240,13 @@ public:
 
     // Faders without a touch sensor count as touched for a while after a move.
     // REAPER writes automation for a touched fader, also when it doesn't move, so
-    // one that is away from its value does not count.
+    // with the motors off only one that has taken over its value counts.
     bool IsFaderTouched(int fader, double now) const
     {
-        if (!HasMotors())
+        if (!AreMotorsOn())
         {
             ValidateOutputTrack(); // REAPER can ask before the next Run()
-            if (!IsPickedUp(fader, m_known_pos[fader], m_known_pos[fader]))
+            if (!m_is_picked_up[fader] || !IsValueBetween(fader, m_known_pos[fader], m_known_pos[fader]))
                 return false;
         }
         if (m_fader_has_sensor[fader] || (m_cfg_flags & CONFIG_FLAG_FADER_TOUCH_MODE))
@@ -1644,7 +1647,7 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
         SetDlgItemInt(hwndDlg, IDC_EDIT2, parms[5], FALSE);
         if (parms[4] & CONFIG_FLAG_FADER_TOUCH_MODE)
             CheckDlgButton(hwndDlg, IDC_CHECK1, BST_CHECKED);
-        if (!(parms[4] & CONFIG_FLAG_NO_MOTORS))
+        if (!(parms[4] & CONFIG_FLAG_MOTORS_OFF))
             CheckDlgButton(hwndDlg, IDC_CHECK2, BST_CHECKED);
     }
     break;
@@ -1659,7 +1662,7 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             if (IsDlgButtonChecked(hwndDlg, IDC_CHECK1))
                 cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
             if (!IsDlgButtonChecked(hwndDlg, IDC_CHECK2))
-                cflags |= CONFIG_FLAG_NO_MOTORS;
+                cflags |= CONFIG_FLAG_MOTORS_OFF;
             snprintf(
                 (char*)lParam,
                 wParam,
@@ -2012,7 +2015,8 @@ static const char* defstring_SetFaderValue =
     "int\0int,int,double,int\0"
     "device,faderIdx,val,type\0"
     "Set fader to value 0 ... 1.0. Type 0 = linear, 1 = track "
-    "volume, 2 = pan. Returns scaled value.";
+    "volume, 2 = pan. Returns scaled value. With motor faders turned off, the "
+    "position of the fader counts as unknown until it is moved.";
 
 static int SetFaderValue(int device, int faderIdx, double val, int type)
 {
@@ -2031,7 +2035,7 @@ static int SetFaderValue(int device, int faderIdx, double val, int type)
         return -1;
 
     mcu->SendFader(faderIdx, newVal);
-    mcu->m_known_pos[faderIdx] = -1; // it moves only when it has a motor
+    mcu->m_known_pos[faderIdx] = -1; // the unit may have no motors
     return newVal;
 }
 
@@ -2253,6 +2257,8 @@ SendMIDIMessage(int device, int status, int data1, int data2, const char* msgInO
     size = GetMidiMessageSize(message, size);
     if (size < 1 || size > MIDI_MESSAGE_MAX_SIZE)
         return -1;
+    if ((message[0] & 0xf0) == 0xe0)
+        mcu->m_known_pos[message[0] & 0x0f] = -1; // as in SetFaderValue
     return mcu->m_midiout->SendBytes(message, size) ? size : 0;
 }
 
