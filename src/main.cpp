@@ -119,6 +119,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(TrackFX_SetNamedConfigParm),
         REQUIRED_API(TrackFX_SetParam),
         REQUIRED_API(TrackFX_SetParamNormalized),
+        REQUIRED_API(TrackFX_SetPresetByIndex),
         REQUIRED_API(TrackFX_Show),
         REQUIRED_API(TrackList_UpdateAllExternalSurfaces),
         REQUIRED_API(Track_GetPeakInfo),

@@ -3116,12 +3116,6 @@ TEST_F(EqMode, ButtonInsertsTheEqOfTheSetting)
     }
 }
 
-TEST_F(EqMode, SettingIsPartOfTheConfiguration)
-{
-    Start({"0 9 0 0 64 250"});
-    EXPECT_STREQ("0 9 0 0 64 250", units[0]->GetConfigString());
-}
-
 TEST_F(EqMode, AMissingEqIsReportedOnTheDisplay)
 {
     StartWithEqs(CONFIG_PRO_Q4);

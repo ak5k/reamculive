@@ -48,6 +48,7 @@ struct FakeEffect
     std::vector<int> bandTypes; // of ReaEQ, by BANDTYPE; each band has three parameters
     std::vector<bool> areBandsOn;
     bool hasHiddenChange = false; // of a setting of ReaEQ, which gets no undo step until a parameter is set
+    int setCount = 0; // of TrackFX_SetParam()
     bool isEnabled = true;
     bool isOffline = false;
     HWND window = nullptr; // floating
@@ -97,7 +98,8 @@ struct FakeReaper
     int playState = 0;
     int project = 1; // the active one, which has the tracks; other projects have none
     int windowCount = 0; // effect windows opened so far
-    std::vector<FakeEffect> installedEffects;
+    std::vector<FakeEffect> installedEffects; // with the defaults of the user
+    std::vector<FakeEffect> factoryEffects;   // where the factory preset is different
     int undoBlockDepth = 0;
     std::vector<std::string> undoPoints;
     double automationGain = 1.; // of the volumes that REAPER shows

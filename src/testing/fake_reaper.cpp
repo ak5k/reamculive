@@ -628,6 +628,7 @@ static bool FakeSetParameter(MediaTrack* track, int index, int parameter, double
         return false;
     SetRaw(fake, value);
     fake->isHeld = true;
+    GetEffect(track, index)->setCount++;
     GetEffect(track, index)->hasHiddenChange = false;
     return true;
 }
@@ -686,14 +687,31 @@ static bool FakeDeleteEffect(MediaTrack* track, int index)
     return true;
 }
 
+// Only the factory preset, which is number -2
+static bool FakeSetPreset(MediaTrack* track, int index, int preset)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    if (!effect || preset != -2)
+        return false;
+    for (const FakeEffect& factory : fakeReaper.factoryEffects)
+        if (factory.identifier == effect->identifier)
+        {
+            effect->parameters = factory.parameters;
+            effect->bandTypes = factory.bandTypes;
+            effect->areBandsOn = factory.areBandsOn;
+        }
+    return true;
+}
+
 static void FakeBeginUndoBlock(ReaProject*)
 {
     fakeReaper.undoBlockDepth++;
 }
 
-static void FakeEndUndoBlock(ReaProject*, const char* description, int)
+// Without a flag for the effects, REAPER sees no change of them.
+static void FakeEndUndoBlock(ReaProject*, const char* description, int flags)
 {
-    if (--fakeReaper.undoBlockDepth == 0)
+    if (--fakeReaper.undoBlockDepth == 0 && (flags & UNDO_STATE_FX))
         fakeReaper.undoPoints.push_back(description);
 }
 
@@ -965,6 +983,7 @@ void ResetFakeReaper(int trackCount)
     FAKE(TrackFX_Show, FakeShowEffect);
     FAKE(TrackFX_AddByName, FakeAddEffect);
     FAKE(TrackFX_Delete, FakeDeleteEffect);
+    FAKE(TrackFX_SetPresetByIndex, FakeSetPreset);
     FAKE(TrackFX_GetNamedConfigParm, FakeGetEffectConfig);
     FAKE(TrackFX_SetNamedConfigParm, FakeSetEffectConfig);
     FAKE(TrackFX_GetEQParam, FakeGetEqParameter);

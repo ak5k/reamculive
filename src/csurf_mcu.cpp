@@ -43,7 +43,7 @@
 #define DISPLAY_SIZE     (2 * DISPLAY_ROW_SIZE)
 #define STRIP_TEXT_SIZE  7
 #define TEXT_SIZE        512
-#define VALUE_TEXT_SIZE  16
+#define VALUE_TEXT_SIZE  EQ_TEXT_SIZE
 
 #define FADER_MAX        16383.0
 #define FADER_RESOLUTION 16 // units send the upper 10 of the 14 bits
@@ -568,12 +568,17 @@ public:
         return m_flipmode && m_mode != MODE_PLUGIN;
     }
 
+    bool IsEqShown() const
+    {
+        return m_equalizer.kind != EQ_NONE;
+    }
+
     // The chosen band from 1, -1 while there is no EQ to show, or 0
     int GetEqBand() const
     {
         if (m_mode != MODE_PLUGIN)
             return 0;
-        if (m_equalizer.kind != EQ_NONE)
+        if (IsEqShown())
             return m_parameter_page + 1;
         return m_is_following_eq ? -1 : 0;
     }
@@ -642,7 +647,7 @@ public:
         int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
         target.track = m_effect_track;
         target.effect = effect;
-        if (m_equalizer.kind == EQ_NONE)
+        if (!IsEqShown())
         {
             target.parameter = m_parameter_page * STRIP_COUNT + strip;
             if (target.parameter < count)
@@ -654,7 +659,7 @@ public:
         if (control == CONTROL_FADER)
         {
             target.eq.band += strip - m_parameter_page % STRIP_COUNT;
-            target.eq.control = EQ_GAIN;
+            target.eq.id = EQ_GAIN;
         }
         if (count == 0 || count != m_equalizer.parameterCount || !HasEqControl(&target.eq))
             return target;
@@ -1005,14 +1010,14 @@ public:
     // Finds out whether the shown effect is an EQ, and what bands it has.
     void ReadEqualizer(int effect)
     {
-        bool wasEq = m_equalizer.kind != EQ_NONE;
+        bool wasEq = IsEqShown();
         m_equalizer = {};
         if (effect >= 0)
             DescribeEq(&m_equalizer, m_effect_track, effect);
         if (m_equalizer.bandCount > 0)
             m_parameter_page = std::min(m_parameter_page, m_equalizer.bandCount - 1);
         ShowPage();
-        if (wasEq != (m_equalizer.kind != EQ_NONE))
+        if (wasEq != IsEqShown())
             for (CSurf_MCULive* mcu : g_mcu_list)
                 mcu->UpdateModeLeds();
     }
@@ -1073,7 +1078,7 @@ public:
 
     int GetLastParameterPage() const
     {
-        if (m_equalizer.kind != EQ_NONE)
+        if (IsEqShown())
             return std::max(m_equalizer.bandCount - 1, 0);
         int effect = GetEffectIndex();
         int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
@@ -1099,7 +1104,7 @@ public:
         if (m_effect_track && index < TrackFX_GetCount(m_effect_track) && index != GetEffectIndex())
         {
             ShowEffect(m_effect_track, index);
-            m_is_following_eq = m_is_following_eq && m_equalizer.kind != EQ_NONE;
+            m_is_following_eq = m_is_following_eq && IsEqShown();
         }
     }
 
@@ -1117,7 +1122,7 @@ public:
     void OnEqButton()
     {
         CSurf_MCULive* mcu = FindPluginUnit();
-        if (mcu && mcu->m_equalizer.kind != EQ_NONE)
+        if (mcu && mcu->IsEqShown())
         {
             OnModeSet(MODE_PLUGIN); // goes back to the tracks
             return;
@@ -1282,7 +1287,8 @@ public:
         SendButton(0x5c, isPlugin);
         int isEq = 0;
         for (const CSurf_MCULive* mcu : g_mcu_list)
-            isEq |= mcu->m_equalizer.kind != EQ_NONE;
+            if (mcu->IsEqShown())
+                isEq = 1;
         SendButton(0x2c, isEq);
         SendButton(0x5f, isEq);
         SendButton(0x32, IsFlipped() ? 1 : 0);
@@ -1862,7 +1868,7 @@ public:
         if (m_mode == MODE_PLUGIN)
         {
             page = m_parameter_page;
-            offset = m_equalizer.kind != EQ_NONE ? page : page * STRIP_COUNT;
+            offset = IsEqShown() ? page : page * STRIP_COUNT;
         }
         if (m_page >= 0)
             SendButton(m_page, 0);
@@ -2008,7 +2014,8 @@ void CSurf_MCULive::RunPluginStrips()
         if (!m_fader_touchstate[i] && m_now - m_fader_lasttouch[i] >= FADER_REPOS_SECONDS)
         {
             Target target = GetTarget(CONTROL_FADER, i);
-            MoveMotor(i, target.type ? GetTargetPos(&target) : unusedPos);
+            int pos = GetTargetPos(&target);
+            MoveMotor(i, pos < 0 ? unusedPos : pos);
         }
 
         Target target = GetTarget(CONTROL_ENCODER, i);

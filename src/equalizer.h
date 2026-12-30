@@ -59,7 +59,7 @@ struct EqControl
     int effect;
     const Equalizer* equalizer;
     int band;
-    int control; // EQ_FREQUENCY to EQ_ON
+    int id; // EQ_FREQUENCY to EQ_ON
 };
 
 const char* GetEqKindName(int kind);

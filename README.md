@@ -87,14 +87,14 @@ ReaEQ, FabFilter Pro-Q 4 and ReEQ2 (JSFX by Justin Johnson) have their own layou
 All other controls work as in plug-in mode.
 
 * The EQ button shows the first of these EQs on the selected track, and changes nothing in it. When there is none, it inserts one after the other effects. You can undo that in one step.
-* Choose the EQ to insert with "EQ button inserts" in the settings of the control surface. When it is not installed, the display says so.
+* Choose the EQ to insert with "EQ button inserts" in the settings of the control surface. With several units, the setting of the last one counts. When the EQ is not installed, the display says so.
 * An inserted EQ has eight bands that don't change the sound: a low cut that is off, a low shelf, four bells, a high shelf and a high cut that is off.
-* After changing the track, its first EQ is shown. When the track has none, the strips are blank until you press the EQ button.
-* A V-Pot is blank when the EQ or the type of the band doesn't have its parameter. ReaEQ has no slope and no dynamics, and a bandwidth in octaves instead of a Q. The slope of ReEQ2 is only for cuts.
+* After you have used the EQ button, changing the track shows its first EQ. When the track has none, the strips are blank, and Select and Mute do nothing, until you press the EQ button. After choosing another effect, or without the EQ button, changing the track shows the first effect.
+* A V-Pot is blank when the EQ or the type of the band doesn't have its parameter. ReaEQ has no slope and no dynamics, and a bandwidth in octaves instead of a Q. Dynamics are only for types with a gain. The slope of ReEQ2 is only for cuts.
 * An unused band shows "Unused". Turn V-Pot 8 to the right to add it, as a bell at 0 dB. In ReaEQ the first unused band is the last one that you can choose.
 * The fader of a cut or an unused band does nothing, and stays at 0 dB. From band 9 on, the faders are bands 9 to 16, and so on.
 * A gain outside the range of the fader stays until you move the fader.
-* Turning the dynamic range or threshold also turns on the dynamics of the band.
+* Turning the dynamic range also turns on the dynamics of the band.
 
 ### Display
 

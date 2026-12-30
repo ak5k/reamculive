@@ -157,8 +157,8 @@ A page is one band, with its eight most common parameters on the V-Pots. Rec arm
 | 3 | Q | Bandwidth in octaves | Yes | Yes |
 | 4 | Type | Yes | Yes | Yes |
 | 5 | Slope | No | Yes | Only cuts |
-| 6 | Dynamic range | No | Yes | Only bells and shelves |
-| 7 | Dynamic threshold | No | Yes | Only bells and shelves |
+| 6 | Dynamic range | No | Only types with a gain | Only bells and shelves |
+| 7 | Dynamic threshold | No | Only types with a gain | Only bells and shelves |
 | 8 | Band on or off | Yes | Yes | Yes |
 
 The faders are the gain of bands 1 to 8, from -12 to 12 dB with 0 dB in the middle. Moving a fader chooses its band, so the V-Pots follow.
@@ -183,9 +183,10 @@ The mode of the API stays 4. `MCULive_GetMode` also returns the chosen band, so 
 
 Seen in REAPER 7.86, and why it is built this way:
 
-- An EQ is found by its `fx_ident`, which holds the file name of a JSFX or the ID of a VST. It stays the same when the user renames the effect or installs it in another folder. It is empty while an effect is offline, so then the name has to do.
+- An EQ is found by its `fx_ident`, which holds the file name, and for a VST also an ID. It stays the same when the user renames the effect or installs it in another folder. It is empty while an effect is offline, so then the name has to do.
 - `TrackFX_AddByName` also finds an ID, such as `VST:<1919247729` for ReaEQ, and a JSFX by its file name in any folder. It can also add a JSFX whose file is gone, so the extension checks that the new effect has bands.
 - A freshly inserted EQ with the eight bands changes the level of noise by 0.0000 dB. The remaining difference is below -160 dB for Pro-Q 4 and ReEQ2, and nothing for ReaEQ.
+- `TrackFX_SetPresetByIndex` with -2 loads the factory preset, so that a default preset of the user does not change the eight bands.
 - ReaEQ starts with five bands: low shelf, two bells, high shelf and a high pass that is off. New bands always go to the end. The types can be changed with `BANDTYPE0` and so on, so all eight starting bands and their order are possible.
 - A parameter that `TrackFX_SetEQParam` has set ignores `TrackFX_SetParam` until its window opens or the effect is loaded again. The extension therefore uses it only to add bands, and asks for a parameter that doesn't exist.
 - REAPER makes no undo step for `BANDTYPE0`, `BANDENABLED0` or an added band until a parameter is set. The extension therefore sets the global gain to the value it already has.

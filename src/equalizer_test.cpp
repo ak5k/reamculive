@@ -112,6 +112,17 @@ protected:
         SetRaw("Filter1 Mode", 2.);
         SetRaw("Filter1 Gain", 0.);
     }
+
+    // Any of the EQs, with band 1 in use
+    void StartWithBand(int index)
+    {
+        if (index == 0)
+            Start(MakeReaEq());
+        else if (index == 1)
+            StartProQ4();
+        else
+            StartReEq2();
+    }
 };
 
 TEST_F(EqualizerTest, FindsTheEqsByTheirIdentifier)
@@ -321,13 +332,9 @@ TEST_F(EqualizerTest, ReEq2ShowsUnits)
 
 TEST_F(EqualizerTest, GainPositionIsTheSameForAllEqs)
 {
-    const FakeEffect effects[] = {MakeReaEq(), MakeProQ4(), MakeReEq2()};
-    const char* switches[] = {nullptr, "Band 1 Used", "Filter1 Mode"};
     for (int i = 0; i < 3; i++)
     {
-        Start(effects[i]);
-        if (switches[i])
-            SetRaw(switches[i], 1.);
+        StartWithBand(i);
         SetGain(0, 0.);
         EXPECT_EQ("-12.0", Text(0, EQ_GAIN)) << i;
         EXPECT_NEAR(0., Position(0, EQ_GAIN), 1e-3) << i;
@@ -384,13 +391,9 @@ TEST_F(EqualizerTest, FrequencyAndQTurnInSmallSteps)
 TEST_F(EqualizerTest, TypesTurnInTheSameOrderInAllEqs)
 {
     const char* order[] = {"LoCut", "LoShlf", "Bell", "HiShlf", "HiCut", "Notch", "BPass"};
-    const FakeEffect effects[] = {MakeReaEq(), MakeProQ4(), MakeReEq2()};
-    const char* switches[] = {nullptr, "Band 1 Used", "Filter1 Mode"};
     for (int i = 0; i < 3; i++)
     {
-        Start(effects[i]);
-        if (switches[i])
-            SetRaw(switches[i], 1.);
+        StartWithBand(i);
         Turn(0, EQ_TYPE, -20);
         for (const char* type : order)
         {
@@ -421,15 +424,16 @@ TEST_F(EqualizerTest, SlopeTurnsToTheNextCommonValue)
     EXPECT_EQ("12", Text(0, EQ_SLOPE));
 }
 
-TEST_F(EqualizerTest, TurningTheRangeOrThresholdSwitchesTheDynamicsOn)
+TEST_F(EqualizerTest, OnlyTheRangeSwitchesTheDynamicsOn)
 {
     StartReEq2();
+    Turn(0, EQ_THRESHOLD, -4);
+    EXPECT_EQ("-28.0", Text(0, EQ_THRESHOLD));
+    EXPECT_EQ(0., Raw("Filter1 Dynamic")) << "the unused -6 dB would be heard at once";
     Turn(0, EQ_DYNAMIC_RANGE, -2);
     EXPECT_EQ(1., Raw("Filter1 Dynamic"));
     EXPECT_NEAR(-1., Raw("Filter1 Dynamic Range"), 1e-9) << "from 0, not from the unused -6 dB";
     EXPECT_FALSE(GetParameter(Effect(), "Filter1 Dynamic")->isHeld) << "leaves automation alone";
-    Turn(0, EQ_THRESHOLD, 4);
-    EXPECT_EQ("-20.0", Text(0, EQ_THRESHOLD));
 
     StartProQ4();
     SetRaw("Band 1 Dynamics Enabled", 0.);
@@ -452,12 +456,7 @@ TEST_F(EqualizerTest, BandsAreSwitchedOffAndOn)
     const char* switches[] = {"", "Band 1 Enabled", "Filter1 Mode"};
     for (int i = 0; i < 3; i++)
     {
-        if (i == 0)
-            Start(MakeReaEq());
-        else if (i == 1)
-            StartProQ4();
-        else
-            StartReEq2();
+        StartWithBand(i);
         Turn(0, EQ_ON, -1);
         EXPECT_EQ("Off", Text(0, EQ_ON)) << i;
         EXPECT_EQ(0., Position(0, EQ_ON)) << i;
@@ -510,6 +509,14 @@ TEST_F(EqualizerTest, ReaperNoticesChangesOfReaEqSettings)
             EXPECT_FALSE(Effect()->hasHiddenChange) << "there is an undo step";
         }
     EXPECT_EQ(6u, Effect()->bandTypes.size());
+
+    int setCount = Effect()->setCount;
+    Turn(6, EQ_ON, -1); // is unused
+    Turn(5, EQ_ON, 1);  // is on
+    Turn(0, EQ_TYPE, -20);
+    setCount++;
+    Turn(0, EQ_TYPE, -1); // is the first type
+    EXPECT_EQ(setCount, Effect()->setCount) << "no undo step without a change";
     for (const FakeParameter& parameter : Effect()->parameters)
         EXPECT_FALSE(parameter.isHeld) << parameter.name;
     EXPECT_EQ(1., Raw("Global Gain"));
@@ -582,6 +589,22 @@ TEST_F(EqualizerTest, RenamedEqsAreInsertedByTheirIdentifier)
     EXPECT_EQ(0, InsertEq(GetFakeTrack(0), EQ_PRO_Q_4));
 }
 
+TEST_F(EqualizerTest, InsertedEqsIgnoreTheDefaultPresetOfTheUser)
+{
+    ResetFakeReaper(1);
+    FakeEffect proQ4 = MakeProQ4();
+    fakeReaper.factoryEffects = {proQ4};
+    GetParameter(&proQ4, "Band 9 Used")->value = 1.;
+    GetParameter(&proQ4, "Band 9 Gain")->value = 1.;
+    GetParameter(&proQ4, "Band 3 Dynamic Range")->value = 0.;
+    fakeReaper.installedEffects = {proQ4};
+    fakeReaper.tracks[0]->effects = {FakeEffect()};
+    ASSERT_EQ(1, InsertEq(GetFakeTrack(0), EQ_PRO_Q_4));
+    DescribeEq(&equalizer, GetFakeTrack(0), 1);
+    EXPECT_EQ("Unused", Text(8, EQ_ON));
+    EXPECT_EQ("0.0", Text(2, EQ_DYNAMIC_RANGE));
+}
+
 TEST_F(EqualizerTest, NothingIsInsertedWhenTheEqIsNotInstalled)
 {
     ResetFakeReaper(1);
@@ -594,4 +617,5 @@ TEST_F(EqualizerTest, NothingIsInsertedWhenTheEqIsNotInstalled)
     fakeReaper.installedEffects = {missing};
     EXPECT_EQ(-1, InsertEq(GetFakeTrack(0), EQ_REEQ2));
     EXPECT_EQ(0u, fakeReaper.tracks[0]->effects.size());
+    EXPECT_EQ(0u, fakeReaper.undoPoints.size());
 }

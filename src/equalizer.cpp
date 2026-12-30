@@ -16,6 +16,13 @@
 #define NAME_SIZE          512
 #define IDENTIFIER_SIZE    4096 // starts with a path
 #define GAIN_STEP_DB       0.5
+#define START_BAND_COUNT   8  // of an inserted EQ
+#define FACTORY_PRESET     -2 // for TrackFX_SetPresetByIndex()
+
+// What a type of band has
+#define HAS_GAIN     1
+#define HAS_SLOPE    2
+#define HAS_DYNAMICS 4
 
 namespace ReaMCULive
 {
@@ -38,10 +45,6 @@ struct EqScale
     double high;
     double step; // of a V-Pot, as a part of the range
 };
-
-#define HAS_GAIN     1
-#define HAS_SLOPE    2
-#define HAS_DYNAMICS 4
 
 // The first five are in the same order for all EQs.
 enum
@@ -194,9 +197,7 @@ struct StartBand
     double frequency;
 };
 
-#define START_BAND_COUNT 8
-
-static const StartBand g_startBands[START_BAND_COUNT] = {
+static const StartBand g_start_bands[START_BAND_COUNT] = {
     {TYPE_LOW_CUT, 80.},
     {TYPE_LOW_SHELF, 100.},
     {TYPE_BELL, 250.},
@@ -323,7 +324,13 @@ static int GetParameter(const EqControl* control, int parameter)
 
 int GetEqParameter(const EqControl* control)
 {
-    return GetParameter(control, control->control);
+    return GetParameter(control, control->id);
+}
+
+static double GetRaw(const EqControl* control, int index, double* minimum, double* maximum)
+{
+    double middle = 0;
+    return TrackFX_GetParamEx(control->track, control->effect, index, minimum, maximum, &middle);
 }
 
 // Returns the value as a part of the range, which can be above 1 for ReaEQ.
@@ -334,8 +341,7 @@ static double GetPart(const EqControl* control, int parameter)
         return 0;
     double minimum = 0;
     double maximum = 1;
-    double middle = 0;
-    double value = TrackFX_GetParamEx(control->track, control->effect, index, &minimum, &maximum, &middle);
+    double value = GetRaw(control, index, &minimum, &maximum);
     return maximum > minimum ? (value - minimum) / (maximum - minimum) : 0;
 }
 
@@ -346,8 +352,7 @@ static void SetPart(const EqControl* control, int parameter, double part)
         return;
     double minimum = 0;
     double maximum = 1;
-    double middle = 0;
-    TrackFX_GetParamEx(control->track, control->effect, index, &minimum, &maximum, &middle);
+    GetRaw(control, index, &minimum, &maximum);
     TrackFX_SetParam(control->track, control->effect, index, minimum + part * (maximum - minimum));
 }
 
@@ -428,8 +433,7 @@ static void ReportReaEqChange(const EqControl* control)
     int globalGain = CountReaEqBands(control->track, control->effect, -1) * PARAMETERS_IN_BAND;
     double minimum = 0;
     double maximum = 0;
-    double middle = 0;
-    double value = TrackFX_GetParamEx(control->track, control->effect, globalGain, &minimum, &maximum, &middle);
+    double value = GetRaw(control, globalGain, &minimum, &maximum);
     TrackFX_SetParam(control->track, control->effect, globalGain, value);
     TrackFX_EndParamEdit(control->track, control->effect, globalGain);
 }
@@ -494,17 +498,17 @@ bool HasEqControl(const EqControl* control)
 {
     if (control->band < 0 || control->band >= control->equalizer->bandCount)
         return false;
-    if (control->control == EQ_ON)
+    if (control->id == EQ_ON)
         return true;
     if (GetBandState(control) == BAND_UNUSED)
         return false;
-    if (control->equalizer->kind == EQ_REAEQ && control->control == EQ_TYPE)
+    if (control->equalizer->kind == EQ_REAEQ && control->id == EQ_TYPE)
         return true;
     if (GetEqParameter(control) < 0)
         return false;
     int type = GetType(control);
     int flags = type < 0 ? 0 : GetModel(control)->types[type].flags;
-    switch (control->control)
+    switch (control->id)
     {
     case EQ_GAIN:
         return flags & HAS_GAIN;
@@ -532,7 +536,7 @@ static bool IsThresholdAutomatic(const EqControl* control)
 double GetEqPosition(const EqControl* control)
 {
     double position = 0;
-    switch (control->control)
+    switch (control->id)
     {
     case EQ_GAIN:
         position = GetUnits(control, EQ_GAIN) / (2. * EQ_GAIN_RANGE_DB) + 0.5;
@@ -547,7 +551,7 @@ double GetEqPosition(const EqControl* control)
         position = GetBandState(control) == BAND_ON;
         break;
     default:
-        position = GetPart(control, control->control);
+        position = GetPart(control, control->id);
     }
     return std::clamp(position, 0., 1.);
 }
@@ -556,12 +560,12 @@ void GetEqControlName(const EqControl* control, char text[EQ_TEXT_SIZE])
 {
     const char* names[] = {"Freq", "Gain", "Q", "Type", "Slope", "Range", "Thresh"};
     int number = control->band + 1;
-    if (control->control == EQ_ON)
+    if (control->id == EQ_ON)
         snprintf(text, EQ_TEXT_SIZE, number < 10 ? "Band %d" : "Band%d", number);
-    else if (control->control == EQ_Q && control->equalizer->kind == EQ_REAEQ)
+    else if (control->id == EQ_Q && control->equalizer->kind == EQ_REAEQ)
         snprintf(text, EQ_TEXT_SIZE, "BW"); // in octaves
     else
-        snprintf(text, EQ_TEXT_SIZE, "%s", names[control->control]);
+        snprintf(text, EQ_TEXT_SIZE, "%s", names[control->id]);
 }
 
 // Writes the number with one or two decimals.
@@ -614,7 +618,7 @@ static void FormatShown(const EqControl* control, char text[EQ_TEXT_SIZE])
     double number = strtod(shown, &rest);
     if (rest == shown)
         snprintf(text, EQ_TEXT_SIZE, "%.5s", shown);
-    else if (control->control == EQ_SLOPE)
+    else if (control->id == EQ_SLOPE)
         snprintf(text, EQ_TEXT_SIZE, "%d", (int)(number + 0.5));
     else
         FormatDecibels(number, text);
@@ -623,19 +627,19 @@ static void FormatShown(const EqControl* control, char text[EQ_TEXT_SIZE])
 void GetEqText(const EqControl* control, char text[EQ_TEXT_SIZE])
 {
     const EqModel* model = GetModel(control);
-    double units = GetUnits(control, control->control);
+    double units = GetUnits(control, control->id);
     text[0] = 0;
-    if (control->control == EQ_THRESHOLD && IsThresholdAutomatic(control))
+    if (control->id == EQ_THRESHOLD && IsThresholdAutomatic(control))
     {
         snprintf(text, EQ_TEXT_SIZE, "Auto");
         return;
     }
-    if (model->scales[control->control].type == SCALE_SHOWN)
+    if (model->scales[control->id].type == SCALE_SHOWN)
     {
         FormatShown(control, text);
         return;
     }
-    switch (control->control)
+    switch (control->id)
     {
     case EQ_FREQUENCY:
         FormatFrequency(units, text);
@@ -705,13 +709,28 @@ static void AddBand(const EqControl* control)
     SetBandState(control, BAND_ON);
 }
 
-// Adds the band when it is unused.
+static void TurnType(const EqControl* control, int steps)
+{
+    int type = GetType(control);
+    int turned = std::clamp(std::max(type, 0) + steps, 0, GetTypeCount(GetModel(control)) - 1);
+    if (turned == type)
+        return;
+    SetType(control, turned);
+    if (control->equalizer->kind == EQ_REAEQ)
+        ReportReaEqChange(control);
+}
+
 static void TurnSwitch(const EqControl* control, bool isOn)
 {
-    if (GetBandState(control) != BAND_UNUSED)
-        SetBandState(control, isOn ? BAND_ON : BAND_OFF);
-    else if (isOn)
+    int state = GetBandState(control);
+    if (isOn ? state == BAND_ON : state != BAND_ON)
+        return;
+    if (state == BAND_UNUSED)
         AddBand(control);
+    else
+        SetBandState(control, isOn ? BAND_ON : BAND_OFF);
+    if (control->equalizer->kind == EQ_REAEQ)
+        ReportReaEqChange(control);
 }
 
 void TurnEqControl(const EqControl* control, int steps)
@@ -719,23 +738,18 @@ void TurnEqControl(const EqControl* control, int steps)
     if (steps == 0)
         return;
     const EqModel* model = GetModel(control);
-    bool isReaEq = control->equalizer->kind == EQ_REAEQ;
-    double step = model->scales[control->control].step;
-    double part = GetPart(control, control->control);
-    switch (control->control)
+    double step = model->scales[control->id].step;
+    double part = GetPart(control, control->id);
+    switch (control->id)
     {
     case EQ_GAIN:
         TurnGain(control, steps);
         return;
     case EQ_TYPE:
-        SetType(control, std::clamp(std::max(GetType(control), 0) + steps, 0, GetTypeCount(model) - 1));
-        if (isReaEq)
-            ReportReaEqChange(control);
+        TurnType(control, steps);
         return;
     case EQ_ON:
         TurnSwitch(control, steps > 0);
-        if (isReaEq)
-            ReportReaEqChange(control);
         return;
     case EQ_SLOPE:
         part = floor(part / step + 0.5) * step;
@@ -744,12 +758,12 @@ void TurnEqControl(const EqControl* control, int steps)
         part = GetRangePart(control);
         break;
     }
-    SetPart(control, control->control, std::clamp(part + steps * step, 0., 1.));
+    SetPart(control, control->id, std::clamp(part + steps * step, 0., 1.));
 
     // After the value, so that the old one is not heard
-    if (control->control == EQ_DYNAMIC_RANGE && GetPart(control, EQ_DYNAMICS_ON) < 0.5)
+    if (control->id == EQ_DYNAMIC_RANGE && GetPart(control, EQ_DYNAMICS_ON) < 0.5)
         SetPartOnce(control, EQ_DYNAMICS_ON, 1.);
-    if (control->control == EQ_THRESHOLD && IsThresholdAutomatic(control))
+    if (control->id == EQ_THRESHOLD && IsThresholdAutomatic(control))
         SetPartOnce(control, EQ_DYNAMICS_MANUAL, 1.);
 }
 
@@ -796,6 +810,7 @@ int InsertEq(MediaTrack* track, int kind)
     if (effect >= 0)
     {
         TrackFX_SetEnabled(track, effect, false); // it can be heard while the bands change
+        TrackFX_SetPresetByIndex(track, effect, FACTORY_PRESET); // the user can have another default
         Equalizer equalizer = {};
         DescribeEq(&equalizer, track, effect);
         int addedCount = kind == EQ_REAEQ ? START_BAND_COUNT + 1 - equalizer.bandCount : 0;
@@ -809,7 +824,7 @@ int InsertEq(MediaTrack* track, int kind)
         for (int i = 0; i < std::min(START_BAND_COUNT, bandCount); i++)
         {
             EqControl band = {track, effect, &equalizer, i, EQ_ON};
-            SetStartBand(&band, &g_startBands[i]);
+            SetStartBand(&band, &g_start_bands[i]);
         }
         TrackFX_SetEnabled(track, effect, true);
     }
