@@ -230,7 +230,7 @@ Seen in REAPER 7.86, and why it is built this way:
 - Both give the same effect, in chain and floating windows, and tell whether it still has the focus or the user has gone to another window. They give nothing after the window is closed, and nothing for a window in another project tab.
 - The new effect comes a moment after its window got the focus, up to 70 ms. The unit therefore can't ignore the focus of its own windows right after opening them, but such a window is always of the effect that a unit shows.
 - `TrackFX_Show` takes the keyboard focus from the arrange view when it changes the effect in a chain window. The setting `chain_sel` of `TrackFX_SetNamedConfigParm` does not.
-- All this was tried with a script that activates windows and sends them clicks. A real mouse is still to be checked.
+- All this was tried with a script that activates windows and sends them clicks, and then with a real mouse and an X-Touch Compact.
 - Undo keeps the pointers of the tracks and the IDs of the effects, so the unit stays on its effect.
 - REAPER can open the FX chain window when the selected track changes. It opens a moment after the unit has chosen its effect. When the arrange view has the focus, the window can then show another effect than the unit until one of them is chosen. When the window has the focus, the unit follows it, which also ends EQ.
 
