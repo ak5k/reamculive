@@ -125,6 +125,8 @@ TEST_F(ParameterMappingTest, MalformedEntriesAreIgnored)
         EXPECT_EQ(9, Get(REACOMP, CONTROL_ENCODER, 2));
         EXPECT_EQ(3, Get(REACOMP, CONTROL_FADER, 7));
         EXPECT_EQ(-1, Get(REACOMP, CONTROL_FADER, 1));
+        *text = std::string("f1:8 ") + entry;
+        EXPECT_EQ(8, Get(REACOMP, CONTROL_FADER, 1)) << "from the valid entry before it";
         *text = entry;
         for (int i = 0; i < 64; i++)
         {

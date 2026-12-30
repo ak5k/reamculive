@@ -243,13 +243,13 @@ The useful parameters of a plug-in are often far apart or on late pages. A user 
 - The numbers are 0 to 63 and go on over the pages. V-Pots and faders are separate.
 - A control without a mapping keeps its default parameter.
 - A parameter is stored by its number. When an update of the plug-in changes the order, it has to be mapped again.
-- Each unit keeps the mapping of the shown effect loaded, as `Run()` must not allocate. It is loaded when another effect is shown, when the effect gets another number of parameters or comes back online, and when a script changes a mapping.
+- Each unit keeps the mapping of the shown effect loaded, so that the regular update of a surface neither allocates nor reads the saved text. It is loaded when another effect is shown, when the effect gets another number of parameters or comes back online, and when a script changes a mapping.
 - After a change by a script, the motors wait as for other changes in REAPER.
 
 Seen in REAPER 7.86, and why it is built this way:
 
 - `SetExtState` writes to `reaper-extstate.ini` at once. A key such as `C:\Program Files\Common Files\VST3\x.vst3<123` and a value with all 128 mappings, here 1259 characters, are the same after a restart. So are 400 such entries, keys of 4000 characters and values of 60000.
-- After a restart, a key is gone when it has a `=`, starts with `[` or `;`, or starts or ends with a space or a tab. A line break splits the entry. These characters become `_` in the key, so two plug-ins whose names differ only in them share a mapping. All other characters are kept, also `ä`, and `;`, `[` and `]` inside the key.
+- After a restart, a key is gone when it has a `=`, starts with `[` or `;`, or starts or ends with a space or a tab. A line break splits the entry. The extension replaces these characters with `_`, and with them all control characters and a `[` or `;` at the end. Two plug-ins whose names differ only in them share a mapping. REAPER keeps all other printable characters of ASCII, also `;`, `[`, `]` and spaces inside the key, and `ä`.
 - Keys that differ only in the case of A to Z are the same. This only matters on Linux, for files whose names differ only by that.
 - `GetExtState` returns an empty text for an entry that was deleted or never set.
 - `fx_ident` is `C:\Program Files\REAPER (x64)\Plugins\FX\reacomp.dll<1919247213` for ReaComp and `utility/volume` for a JSFX, and empty while the effect is offline.

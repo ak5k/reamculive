@@ -1,6 +1,6 @@
 #pragma once
 
-#define MAPPING_NUMBER_COUNT 64
+#define MAPPING_NUMBER_COUNT 64 // the eight pages that have a button
 
 namespace ReaMCULive
 {

@@ -630,7 +630,8 @@ public:
     HWND m_effect_window = nullptr;                       // null when it was not opened here
     int m_parameter_page = 0;                             // or the chosen band of an EQ
     Equalizer m_equalizer = {};                           // when the effect is one
-    ParameterMapping m_mapping = {};                      // of the effect, for the pages without an EQ
+    ParameterMapping m_mapping = {};                      // of the effect; has no effect on an EQ
+    bool m_is_mapping_stale = false;                      // a script has changed one
     bool m_is_following_eq = false;                       // a new track starts with its first EQ, whatever is open
     MediaTrack* m_eq_missing_track = nullptr;             // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
@@ -1127,9 +1128,10 @@ public:
             ShowEffect(nullptr, -1);
         }
 
-        // After adding or removing a band, or when the effect goes offline or online
+        // Also after adding or removing a band, or when the effect goes offline or online
         int effect = GetEffectIndex();
-        if (effect >= 0 && GetParameterCount(m_effect_track, effect) != m_equalizer.parameterCount)
+        if (effect >= 0
+            && (m_is_mapping_stale || GetParameterCount(m_effect_track, effect) != m_equalizer.parameterCount))
             ReadEffect(effect);
 
         if (m_eq_missing_track && (m_eq_missing_track != m_track || m_effect_track))
@@ -1218,25 +1220,20 @@ public:
         TrackFX_SetNamedConfigParm(track, index, "chain_sel", text);
     }
 
-    // Loads what the user has mapped for the shown effect. While it is offline,
-    // REAPER doesn't tell what plug-in it is.
-    void ReadMapping(int effect)
-    {
-        char identifier[IDENTIFIER_SIZE] = "";
-        if (effect >= 0)
-            TrackFX_GetNamedConfigParm(m_effect_track, effect, "fx_ident", identifier, sizeof(identifier));
-        LoadMapping(&m_mapping, identifier);
-    }
-
     // Finds out whether the shown effect is an EQ, what bands it has, and what is
     // mapped for it.
     void ReadEffect(int effect)
     {
-        ReadMapping(effect);
         bool wasEq = IsEqShown();
+        char identifier[IDENTIFIER_SIZE] = ""; // stays empty while the effect is offline
         m_equalizer = {};
         if (effect >= 0)
+        {
             DescribeEq(&m_equalizer, m_effect_track, effect);
+            TrackFX_GetNamedConfigParm(m_effect_track, effect, "fx_ident", identifier, sizeof(identifier));
+        }
+        LoadMapping(&m_mapping, identifier);
+        m_is_mapping_stale = false;
         if (m_equalizer.bandCount > 0)
             m_parameter_page = std::min(m_parameter_page, m_equalizer.bandCount - 1);
         ShowPage();
@@ -3003,7 +3000,7 @@ static bool SetFXMapping(const char* fxIdent, int control, int number, int param
     mapping.parameters[control][number] = parameter;
     SaveMapping(&mapping, fxIdent);
     for (CSurf_MCULive* mcu : g_mcu_list)
-        mcu->ReadMapping(mcu->GetEffectIndex());
+        mcu->m_is_mapping_stale = true;
     return true;
 }
 

@@ -43,12 +43,13 @@ static void ReadEntry(ParameterMapping* mapping, const char* text)
         return;
     text++;
     int parameter = ReadNumber(&text);
-    if (*text == 0 || *text == ' ')
+    if (parameter >= 0 && (*text == 0 || *text == ' '))
         mapping->parameters[control][number] = parameter;
 }
 
-// REAPER keeps each entry as a line of an ini file. This replaces what cuts the
-// line or the key, such as a space at the end, as seen in REAPER 7.86.
+// REAPER keeps each entry as a line of an ini file, and loses some keys when it
+// starts again: those with a "=" or a line break, and those with a space, tab, ";"
+// or "[" at an end. This also replaces a few that it would keep.
 static void GetKey(const char* identifier, char key[IDENTIFIER_SIZE])
 {
     snprintf(key, IDENTIFIER_SIZE, "%s", identifier);
