@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define REAPERAPI_IMPLEMENT
@@ -478,6 +479,8 @@ double GetNormalized(const FakeParameter& parameter)
 
 static void SetRaw(FakeParameter* parameter, double value)
 {
+    if (parameter->isStuck)
+        return;
     if (parameter->grid > 0)
         value = parameter->minimum + floor((value - parameter->minimum) / parameter->grid + 0.5) * parameter->grid;
     parameter->value = std::clamp(value, parameter->minimum, parameter->maximum);
@@ -559,7 +562,9 @@ static bool FakeParameterText(MediaTrack* track, int index, int parameter, char*
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
     text[0] = 0;
-    if (fake)
+    if (fake && fake->format)
+        snprintf(text, size, "%s", fake->format(fake->value).c_str());
+    else if (fake)
         snprintf(text, size, "%.2f%s", fake->value, fake->unit.c_str());
     return fake != nullptr;
 }
@@ -623,6 +628,7 @@ static bool FakeSetParameter(MediaTrack* track, int index, int parameter, double
         return false;
     SetRaw(fake, value);
     fake->isHeld = true;
+    GetEffect(track, index)->hasHiddenChange = false;
     return true;
 }
 
@@ -654,6 +660,156 @@ static void FakeShowEffect(MediaTrack* track, int index, int flag)
         effect->window = (HWND)(uintptr_t)++fakeReaper.windowCount;
     if (flag == 2)
         effect->window = nullptr;
+}
+
+static int FakeAddEffect(MediaTrack* track, const char* name, bool, int)
+{
+    for (const FakeEffect& installed : fakeReaper.installedEffects)
+        if (std::count(installed.searches.begin(), installed.searches.end(), name))
+        {
+            static int id = 1000;
+            std::vector<FakeEffect>& effects = ToFake(track)->effects;
+            effects.push_back(installed);
+            effects.back().guid.Data1 = ++id;
+            if (!fakeReaper.undoBlockDepth)
+                fakeReaper.undoPoints.push_back("Add FX");
+            return (int)effects.size() - 1;
+        }
+    return -1;
+}
+
+static bool FakeDeleteEffect(MediaTrack* track, int index)
+{
+    if (!GetEffect(track, index))
+        return false;
+    ToFake(track)->effects.erase(ToFake(track)->effects.begin() + index);
+    return true;
+}
+
+static void FakeBeginUndoBlock(ReaProject*)
+{
+    fakeReaper.undoBlockDepth++;
+}
+
+static void FakeEndUndoBlock(ReaProject*, const char* description, int)
+{
+    if (--fakeReaper.undoBlockDepth == 0)
+        fakeReaper.undoPoints.push_back(description);
+}
+
+// The band of a name such as BANDTYPE3, or -1
+static int GetBandNumber(const FakeEffect* effect, const char* name, const char* prefix)
+{
+    size_t size = strlen(prefix);
+    if (!effect || effect->isOffline || strncmp(name, prefix, size))
+        return -1;
+    int band = atoi(name + size);
+    return band < (int)effect->bandTypes.size() ? band : -1;
+}
+
+static bool FakeGetEffectConfig(MediaTrack* track, int index, const char* name, char* value, int size)
+{
+    const FakeEffect* effect = GetEffect(track, index);
+    int typeBand = GetBandNumber(effect, name, "BANDTYPE");
+    int enabledBand = GetBandNumber(effect, name, "BANDENABLED");
+    value[0] = 0;
+    if (effect && !strcmp(name, "fx_ident")) // is empty while the effect is offline
+        snprintf(value, size, "%s", effect->isOffline ? "" : effect->identifier.c_str());
+    else if (effect && !strcmp(name, "fx_name"))
+        snprintf(value, size, "%s", effect->name.c_str());
+    else if (typeBand >= 0)
+        snprintf(value, size, "%d", effect->bandTypes[typeBand]);
+    else if (enabledBand >= 0)
+        snprintf(value, size, "%d", effect->areBandsOn[enabledBand] ? 1 : 0);
+    else
+        return false;
+    return true;
+}
+
+// Returns false also for the bands of ReaEQ, which it changes.
+static bool FakeSetEffectConfig(MediaTrack* track, int index, const char* name, const char* value)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    int typeBand = GetBandNumber(effect, name, "BANDTYPE");
+    int enabledBand = GetBandNumber(effect, name, "BANDENABLED");
+    if (typeBand >= 0 || enabledBand >= 0)
+        effect->hasHiddenChange = true;
+    if (typeBand >= 0)
+        effect->bandTypes[typeBand] = atoi(value);
+    if (enabledBand >= 0)
+        effect->areBandsOn[enabledBand] = atoi(value) != 0;
+    return false;
+}
+
+// The band type of TrackFX_GetEQParam for the one of BANDTYPE
+static int GetEqBandType(int bandType)
+{
+    const int types[] = {1, 4, 2, 5, 0, 2, 3, 6, 2, 2, 7};
+    return types[bandType];
+}
+
+static bool FakeGetEqParameter(
+    MediaTrack* track,
+    int index,
+    int parameter,
+    int* bandType,
+    int* bandIndex,
+    int* parameterType,
+    double* value
+)
+{
+    const FakeEffect* effect = GetEffect(track, index);
+    if (!effect || effect->isOffline || effect->bandTypes.empty())
+        return false;
+    int band = parameter / 3;
+    *bandType = *parameterType = -1;
+    *bandIndex = 0;
+    *value = 0;
+    if (band >= (int)effect->bandTypes.size())
+        return true;
+    *bandType = GetEqBandType(effect->bandTypes[band]);
+    for (int i = 0; i < band; i++)
+        *bandIndex += GetEqBandType(effect->bandTypes[i]) == *bandType;
+    *parameterType = parameter % 3;
+    *value = GetNormalized(effect->parameters[parameter]);
+    return true;
+}
+
+// Adds bands of 1000 Hz after the others until there is the one that it changes.
+// Another parameter type than 0 to 2 changes nothing. Values are normalized here.
+static bool
+FakeSetEqParameter(MediaTrack* track, int index, int bandType, int bandIndex, int parameterType, double value, bool)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    if (!effect || effect->isOffline || effect->bandTypes.empty() || bandType != 2)
+        return false;
+    int band = 0;
+    for (;; band++)
+    {
+        if (band == (int)effect->bandTypes.size())
+        {
+            effect->hasHiddenChange = true;
+            effect->bandTypes.push_back(8);
+            effect->areBandsOn.push_back(true);
+            const double values[] = {0.47604861855507, 0.25, 0.5}; // 1000 Hz, 0 dB and 2 octaves
+            for (int i = 0; i < 3; i++)
+            {
+                FakeParameter added = effect->parameters[i];
+                added.value = values[i];
+                added.isHeld = added.isStuck = false;
+                effect->parameters.insert(effect->parameters.begin() + band * 3 + i, added);
+            }
+        }
+        if (GetEqBandType(effect->bandTypes[band]) == bandType && bandIndex-- == 0)
+            break;
+    }
+    if (parameterType < 0 || parameterType > 2)
+        return true;
+    FakeParameter* parameter = &effect->parameters[band * 3 + parameterType];
+    parameter->isStuck = false;
+    SetNormalized(parameter, value);
+    parameter->isStuck = true;
+    return true;
 }
 
 static double FakeGetPeakInfo(MediaTrack* track, int)
@@ -807,6 +963,14 @@ void ResetFakeReaper(int trackCount)
     FAKE(TrackFX_GetFloatingWindow, FakeFloatingWindow);
     FAKE(TrackFX_GetOpen, FakeEffectOpen);
     FAKE(TrackFX_Show, FakeShowEffect);
+    FAKE(TrackFX_AddByName, FakeAddEffect);
+    FAKE(TrackFX_Delete, FakeDeleteEffect);
+    FAKE(TrackFX_GetNamedConfigParm, FakeGetEffectConfig);
+    FAKE(TrackFX_SetNamedConfigParm, FakeSetEffectConfig);
+    FAKE(TrackFX_GetEQParam, FakeGetEqParameter);
+    FAKE(TrackFX_SetEQParam, FakeSetEqParameter);
+    FAKE(Undo_BeginBlock2, FakeBeginUndoBlock);
+    FAKE(Undo_EndBlock2, FakeEndUndoBlock);
     FAKE(Track_GetPeakInfo, FakeGetPeakInfo);
     FAKE(DB2SLIDER, FakeDB2SLIDER);
     FAKE(SLIDER2DB, FakeSLIDER2DB);

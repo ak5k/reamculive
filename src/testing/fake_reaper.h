@@ -33,13 +33,21 @@ struct FakeParameter
     bool isToggle = false; // as the plug-in reports it
     double grid = 0.;      // to which the plug-in rounds the values it gets, or 0
     std::string unit;
+    std::string (*format)(double value) = nullptr; // instead of two decimals and the unit
     bool isHeld = false; // automation has no effect until TrackFX_EndParamEdit()
+    bool isStuck = false; // only TrackFX_SetEQParam() changes it, after it did so once
 };
 
 struct FakeEffect
 {
     GUID guid = {};
+    std::string identifier;          // fx_ident
+    std::string name;                // fx_name
+    std::vector<std::string> searches; // the names that TrackFX_AddByName finds it with
     std::vector<FakeParameter> parameters;
+    std::vector<int> bandTypes; // of ReaEQ, by BANDTYPE; each band has three parameters
+    std::vector<bool> areBandsOn;
+    bool hasHiddenChange = false; // of a setting of ReaEQ, which gets no undo step until a parameter is set
     bool isEnabled = true;
     bool isOffline = false;
     HWND window = nullptr; // floating
@@ -89,6 +97,9 @@ struct FakeReaper
     int playState = 0;
     int project = 1; // the active one, which has the tracks; other projects have none
     int windowCount = 0; // effect windows opened so far
+    std::vector<FakeEffect> installedEffects;
+    int undoBlockDepth = 0;
+    std::vector<std::string> undoPoints;
     double automationGain = 1.; // of the volumes that REAPER shows
 
     std::map<int, std::unique_ptr<FakeWire>> wires; // by output device
