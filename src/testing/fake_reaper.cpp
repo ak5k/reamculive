@@ -253,6 +253,25 @@ static double FakeGetTrackSendInfo(MediaTrack* track, int category, int index,
   return !strcmp(name, "B_MUTE") && send.isMuted;
 }
 
+static bool FakeGetTrackUIVolPan(MediaTrack* track, double* volume, double* pan)
+{
+  *volume = ToFake(track)->volume;
+  *pan = ToFake(track)->pan;
+  return true;
+}
+
+// The hardware outputs come first, as the SDK documents.
+static bool FakeGetTrackSendUIVolPan(MediaTrack* track, int index,
+                                     double* volume, double* pan)
+{
+  index -= ToFake(track)->hardwareOutputCount;
+  if (index < 0 || index >= (int)ToFake(track)->sends.size())
+    return false;
+  *volume = ToFake(track)->sends[index].volume;
+  *pan = ToFake(track)->sends[index].pan;
+  return true;
+}
+
 static bool FakeSetTrackSendInfo(MediaTrack* track, int category, int index,
                                  const char* name, double value)
 {
@@ -478,6 +497,8 @@ void ResetFakeReaper(int trackCount)
   FAKE(CSurf_OnSelectedChange, FakeOnSelectedChange);
   FAKE(GetTrackNumSends, FakeGetTrackNumSends);
   FAKE(GetTrackSendInfo_Value, FakeGetTrackSendInfo);
+  FAKE(GetTrackUIVolPan, FakeGetTrackUIVolPan);
+  FAKE(GetTrackSendUIVolPan, FakeGetTrackSendUIVolPan);
   FAKE(SetTrackSendInfo_Value, FakeSetTrackSendInfo);
   FAKE(CreateTrackSend, FakeCreateTrackSend);
   FAKE(CSurf_OnSendVolumeChange, FakeOnSendVolumeChange);

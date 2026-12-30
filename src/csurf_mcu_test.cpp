@@ -19,9 +19,12 @@ struct ScriptApi
 {
   int (*getButtonValue)(int, int);
   int (*getDevice)(int, int);
+  int (*getDisplay)(int, char*, int);
   double (*getEncoderValue)(int, int, int);
+  int (*getFaderText)(int, int, char*, int);
   double (*getFaderValue)(int, int, int);
   int (*getMidiMessage)(int, int, int*, int*, int*, int*, char*, int);
+  int (*getMode)(int, bool*);
   int (*map)(int, int, int, bool);
   int (*reset)(int);
   int (*sendMidiMessage)(int, int, int, int, const char*, int);
@@ -48,9 +51,12 @@ static ScriptApi ImportApi()
   ScriptApi api = {};
   Import(&api.getButtonValue, "API_MCULive_GetButtonValue");
   Import(&api.getDevice, "API_MCULive_GetDevice");
+  Import(&api.getDisplay, "API_MCULive_GetDisplay");
   Import(&api.getEncoderValue, "API_MCULive_GetEncoderValue");
+  Import(&api.getFaderText, "API_MCULive_GetFaderText");
   Import(&api.getFaderValue, "API_MCULive_GetFaderValue");
   Import(&api.getMidiMessage, "API_MCULive_GetMIDIMessage");
+  Import(&api.getMode, "API_MCULive_GetMode");
   Import(&api.map, "API_MCULive_Map");
   Import(&api.reset, "API_MCULive_Reset");
   Import(&api.sendMidiMessage, "API_MCULive_SendMIDIMessage");
@@ -108,6 +114,17 @@ protected:
   void StartTwoUnits(int trackCount = 64)
   {
     Start({"0 9 0 0 0", "8 9 1 1 0"}, trackCount);
+  }
+
+  void StartWithoutOutput(int trackCount = 64)
+  {
+    ResetFakeReaper(trackCount);
+    api = ImportApi();
+    units.push_back(
+      ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 -1 0", nullptr));
+    fakeReaper.surfaces = units;
+    TrackList_UpdateAllExternalSurfaces();
+    Run();
   }
 
   void TearDown() override
@@ -174,6 +191,41 @@ protected:
       device, index, &message.status, &message.data1, &message.data2,
       &message.frameOffset, message.bytes, sizeof(message.bytes));
     return message;
+  }
+
+  std::string GetDisplay(int device)
+  {
+    char text[1024] = "";
+    EXPECT_EQ(112, api.getDisplay(device, text, sizeof(text)));
+    EXPECT_EQ(112u, strlen(text));
+    return text;
+  }
+
+  std::string GetFaderText(int device, int fader)
+  {
+    char text[1024] = "";
+    int length = api.getFaderText(device, fader, text, sizeof(text));
+    EXPECT_EQ((int)strlen(text), length);
+    return text;
+  }
+
+  int GetMode(int device)
+  {
+    bool isFlip = false;
+    return api.getMode(device, &isFlip);
+  }
+
+  bool IsFlipped(int device)
+  {
+    bool isFlip = false;
+    api.getMode(device, &isFlip);
+    return isFlip;
+  }
+
+  // The seven characters of a strip, on the first or second row
+  std::string GetStripText(int device, int row, int strip)
+  {
+    return GetDisplay(device).substr(row * 56 + strip * 7, 7);
   }
 
   int CountMessages(int device) { return GetMessage(device, -1).result; }
@@ -323,6 +375,15 @@ TEST_F(Surface, UnknownDevicesAreRejected)
     EXPECT_EQ(-1, api.setButtonPressOnly(device, 0, false));
     api.setDefault(device, false);
     api.setDisplay(device, 0, "x", 1);
+    bool isFlip = true;
+    EXPECT_EQ(-1, api.getMode(device, &isFlip));
+    EXPECT_FALSE(isFlip);
+    char text[1024] = "old";
+    EXPECT_EQ(-1, api.getDisplay(device, text, sizeof(text)));
+    EXPECT_STREQ("", text);
+    strcpy(text, "old");
+    EXPECT_EQ(-1, api.getFaderText(device, 0, text, sizeof(text)));
+    EXPECT_STREQ("", text);
   }
   EXPECT_EQ(-1, api.reset(1));
   EXPECT_EQ(-1, api.getDevice(1, 0));
@@ -337,6 +398,8 @@ TEST_F(Surface, IndexesOutsideTheUnitAreRejected)
     EXPECT_EQ(-1, api.setMeterValue(0, index, 0.5, 1));
     EXPECT_EQ(-1, api.setFaderValue(0, index, 0.5, 0));
     EXPECT_EQ(-1, api.getFaderValue(0, index, 0));
+    char text[1024] = "";
+    EXPECT_EQ(-1, api.getFaderText(0, index, text, sizeof(text)));
     EXPECT_EQ(-1, api.setEncoderValue(0, index, 0.5, 0));
     EXPECT_EQ(-1, api.getEncoderValue(0, index, 0));
   }
@@ -794,6 +857,20 @@ TEST_F(Surface, TrackNamesAreSentAsMidiData)
   EXPECT_EQ("  02   ", LastText(TakeOutput(0), 7));
 }
 
+TEST_F(Surface, ScriptsReadTheDisplayWithoutAnOutputDevice)
+{
+  StartWithoutOutput(9);
+  EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
+  units[0]->SetTrackTitle(GetFakeTrack(7), "Vocals lead");
+  EXPECT_EQ("Vocals ", GetStripText(0, 0, 7));
+  api.setDisplay(0, 60, "Hello", 10);
+  EXPECT_EQ("Hello     ", GetDisplay(0).substr(60, 10));
+
+  Button(0, 0x2f); // the second page has one track
+  EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
+  EXPECT_EQ("       ", GetStripText(0, 0, 7));
+}
+
 TEST_F(Surface, TimeDisplayIsRepeatedEveryTwoSeconds)
 {
   StartOneUnit();
@@ -803,6 +880,161 @@ TEST_F(Surface, TimeDisplayIsRepeatedEveryTwoSeconds)
   fakeReaper.now += 2.;
   Run();
   EXPECT_EQ('0', LastValue(TakeOutput(0), 0xb0, 0x40));
+}
+
+// The strips whose values on the second row were sent
+static int CountValueTexts(const std::vector<Bytes>& messages)
+{
+  int count = 0;
+  for (const Bytes& message : messages)
+    if (message.size() > 8 && message[5] == 0x12 && message[6] >= 56)
+      count += ((int)message.size() - 8) / 7;
+  return count;
+}
+
+TEST_F(Surface, SecondRowShowsTheValuesOnTheEncoders)
+{
+  StartOneUnit(9);
+  AddSend(0, 8, 0.5); // panned 0.25 to the right
+  Track(0)->pan = -0.5;
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ("50L    ", LastText(TakeOutput(0), 56));
+  EXPECT_EQ("50L    C      ", GetDisplay(0).substr(56, 14));
+
+  Button(0, 0x32);
+  EXPECT_EQ("0.0    ", GetStripText(0, 1, 0));
+  Track(8)->isSelected = true;
+  Button(0, 0x29);
+  EXPECT_EQ("-6.0   ", GetStripText(0, 1, 0));
+  EXPECT_EQ("       ", GetStripText(0, 1, 1)) << "has no send";
+  Button(0, 0x32);
+  EXPECT_EQ("25R    ", GetStripText(0, 1, 0));
+}
+
+TEST_F(Surface, SecondRowWorksWithoutAnOutputDevice)
+{
+  StartWithoutOutput(9);
+  EXPECT_EQ("C      ", GetStripText(0, 1, 7));
+  Button(0, 0x2f);
+  EXPECT_EQ("C      ", GetStripText(0, 1, 0));
+  EXPECT_EQ("       ", GetStripText(0, 1, 7));
+}
+
+TEST_F(Surface, SecondRowSendsOnlyChangesAndNotMoreThanFiveTimesASecond)
+{
+  StartOneUnit();
+  fakeReaper.now += 10.;
+  Run();
+  EXPECT_EQ(0, CountValueTexts(TakeOutput(0)));
+
+  for (int i = 0; i < 100; i++) // one second of pan automation on one track
+  {
+    Track(3)->pan = i / 100.;
+    fakeReaper.now += 0.01;
+    Run();
+  }
+  int count = CountValueTexts(TakeOutput(0));
+  EXPECT_GE(count, 4);
+  EXPECT_LE(count, 5);
+}
+
+TEST_F(Surface, TextOfAScriptStaysOnTheSecondRowUntilTheValueChanges)
+{
+  StartOneUnit();
+  api.setDisplay(0, 56, "Hello", 7);
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ("Hello  ", GetStripText(0, 1, 0));
+  Track(0)->pan = 1.;
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ("100R   ", GetStripText(0, 1, 0));
+
+  api.setDefault(0, false);
+  api.setDisplay(0, 56, "Hello", 7);
+  Track(0)->pan = 0.;
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ("Hello  ", GetStripText(0, 1, 0));
+}
+
+TEST_F(Surface, ValuesReturnToTheSecondRowAfterAReset)
+{
+  StartOneUnit();
+  api.reset(0);
+  EXPECT_EQ("       ", GetStripText(0, 1, 0));
+  fakeReaper.now += 1.;
+  Run();
+  EXPECT_EQ("C      ", GetStripText(0, 1, 0));
+}
+
+TEST_F(Surface, FaderTextFollowsFlipAndReaper)
+{
+  StartWithoutOutput(9);
+  Track(0)->volume = 0.5;
+  Track(0)->pan = -0.5;
+  Track(8)->pan = 1.;
+  EXPECT_EQ("-6.0", GetFaderText(0, 0));
+  EXPECT_EQ("0.0", GetFaderText(0, 8)) << "the master";
+  EXPECT_EQ("", GetFaderText(0, 9)) << "not a fader of an MCU";
+
+  Button(0, 0x32);
+  EXPECT_EQ("50L", GetFaderText(0, 0));
+  EXPECT_EQ("C", GetFaderText(0, 1));
+  Button(0, 0x2f);
+  EXPECT_EQ("100R", GetFaderText(0, 0));
+  EXPECT_EQ("", GetFaderText(0, 1)) << "no track";
+
+  api.setDefault(0, false);
+  EXPECT_EQ("", GetFaderText(0, 0)) << "a script controls the unit";
+}
+
+TEST_F(Surface, VolumeTextHasOneDecimal)
+{
+  StartWithoutOutput();
+  const struct
+  {
+    double db;
+    const char* text;
+  } cases[] = {{12., "12.0"},
+               {-0.04, "0.0"},
+               {-0.06, "-0.1"},
+               {-120.3, "-120.3"},
+               {-150., "-inf"}};
+  for (int i = 0; i < 5; i++)
+  {
+    Track(0)->volume = pow(10., cases[i].db / 20.);
+    EXPECT_EQ(cases[i].text, GetFaderText(0, 0));
+  }
+  Track(0)->volume = 0.;
+  EXPECT_EQ("-inf", GetFaderText(0, 0));
+}
+
+TEST_F(Surface, FaderTextInSendsModeIsTheSend)
+{
+  StartWithoutOutput();
+  AddSend(0, 20, 0.5); // panned 0.25 to the right
+  Track(0)->hardwareOutputCount = 1;
+  Button(0, 0x29);
+  EXPECT_EQ("", GetFaderText(0, 0)) << "no track is selected";
+  Track(20)->isSelected = true;
+  EXPECT_EQ("-6.0", GetFaderText(0, 0));
+  EXPECT_EQ("", GetFaderText(0, 1)) << "has no send";
+  EXPECT_EQ("0.0", GetFaderText(0, 8)) << "the master is not a send";
+  Button(0, 0x32);
+  EXPECT_EQ("25R", GetFaderText(0, 0));
+}
+
+TEST_F(Surface, FaderTextSurvivesADeletedOutputTrack)
+{
+  StartWithoutOutput(20);
+  Track(10)->name = "mcu live";
+  Track(10)->volume = 0.5;
+  TrackList_UpdateAllExternalSurfaces();
+  EXPECT_EQ("-6.0", GetFaderText(0, 8));
+  fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 10);
+  EXPECT_EQ("0.0", GetFaderText(0, 8)) << "before the next Run()";
 }
 
 // Banks
@@ -990,6 +1222,32 @@ TEST_F(Surface, ScriptsCanReplaceTransportButtons)
     EXPECT_EQ(-1, LastValue(messages, 0x90, 0x29)) << "the mode stays";
     EXPECT_EQ(-1, LastValue(messages, 0x90, 0x32)) << "flip stays";
   }
+}
+
+TEST_F(Surface, ScriptsReadTheModeAndFlipOfEachUnit)
+{
+  StartTwoUnits();
+  EXPECT_EQ(1, GetMode(0));
+  EXPECT_EQ(1, GetMode(1));
+  Button(0, 0x5b); // sends on the last unit
+  Button(1, 0x5d);
+  EXPECT_EQ(1, GetMode(0));
+  EXPECT_EQ(2, GetMode(1));
+  EXPECT_FALSE(IsFlipped(0));
+  EXPECT_TRUE(IsFlipped(1));
+
+  api.setDefault(1, false);
+  EXPECT_EQ(0, GetMode(1)) << "a script controls the unit";
+  EXPECT_FALSE(IsFlipped(1));
+}
+
+TEST_F(Surface, ScriptsReadTheModeWithoutAnOutputDevice)
+{
+  StartWithoutOutput();
+  Button(0, 0x29);
+  Button(0, 0x32);
+  EXPECT_EQ(2, GetMode(0));
+  EXPECT_TRUE(IsFlipped(0));
 }
 
 // Sends and split

@@ -82,6 +82,8 @@ static bool LoadApi(void* (*getFunction)(const char*))
     REQUIRED_API(GetTrackName),
     REQUIRED_API(GetTrackNumSends),
     REQUIRED_API(GetTrackSendInfo_Value),
+    REQUIRED_API(GetTrackSendUIVolPan),
+    REQUIRED_API(GetTrackUIVolPan),
     REQUIRED_API(Main_OnCommand),
     REQUIRED_API(SLIDER2DB),
     REQUIRED_API(SetOnlyTrackSelected),

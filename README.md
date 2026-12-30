@@ -49,6 +49,10 @@ Pushing a V-Pot does nothing. All other buttons are passed to REAPER's action li
 
 To assign an action to a button with a function, such as Play, a script can pass it to the action list with `MCULive_SetButtonPassthrough`, or give it a command with `MCULive_Map`.
 
+### Display
+
+The first row shows the track names, and the second row shows the values on the V-Pots: a pan such as `50L`, `C` or `50R`, or a volume in dB.
+
 ### Motor delay
 
 Motorized faders don't follow every change in REAPER, such as during automation, since they would make noise all the time. A fader moves once its value has stayed the same for 400 ms. What you do on the unit, such as changing the page, moves the faders at once. Set the time with "Motor delay" in the settings of the control surface; 0 turns it off.
@@ -79,9 +83,12 @@ REAPER's ReaScript documentation describes each function:
 ```text
 MCULive_GetButtonValue
 MCULive_GetDevice
+MCULive_GetDisplay
 MCULive_GetEncoderValue
+MCULive_GetFaderText
 MCULive_GetFaderValue
 MCULive_GetMIDIMessage
+MCULive_GetMode
 MCULive_Map
 MCULive_Reset
 MCULive_SendMIDIMessage

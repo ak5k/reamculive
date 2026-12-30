@@ -42,6 +42,7 @@
 #define DISPLAY_SIZE (2 * DISPLAY_ROW_SIZE)
 #define STRIP_TEXT_SIZE 7
 #define TEXT_SIZE 512
+#define VALUE_TEXT_SIZE 16
 
 #define FADER_MAX 16383.0
 #define FADER_RESOLUTION 16 // units send the upper 10 of the 14 bits
@@ -62,6 +63,8 @@
 #define FAKE_TOUCH_SECONDS 3.0
 #define ARROW_REPEAT_SECONDS 0.1
 #define TIME_DISPLAY_REFRESH_SECONDS 2.0
+// Eight changing values take a fifth of the speed of a MIDI cable.
+#define VALUE_DISPLAY_SECONDS 0.2
 // If user accidentally hits fader, we want to wait for user
 // to stop moving fader and then reset it to it's orginal position
 #define FADER_REPOS_SECONDS 0.250
@@ -141,6 +144,12 @@ static void ResolveOutputTrack()
   }
 }
 
+static void ValidateOutputTrack()
+{
+  if (g_output_track && !ValidatePtr2(0, g_output_track, "MediaTrack*"))
+    ResolveOutputTrack();
+}
+
 static MediaTrack* GetTrackFromID(int idx)
 {
   if (idx == 0 && g_output_track)
@@ -197,6 +206,25 @@ static int CopyDisplayText(char* out, const char* text, int size)
     out[length++] = c < 0x80 ? *text : '?';
   }
   return length;
+}
+
+static void FormatVolume(double volume, char text[VALUE_TEXT_SIZE])
+{
+  int tenths = (int)floor(VAL2DB(volume) * 10. + 0.5);
+  if (tenths <= -1500) // the lowest value of VAL2DB
+    snprintf(text, VALUE_TEXT_SIZE, "-inf");
+  else
+    snprintf(text, VALUE_TEXT_SIZE, "%s%d.%d", tenths < 0 ? "-" : "",
+             abs(tenths) / 10, abs(tenths) % 10);
+}
+
+static void FormatPan(double pan, char text[VALUE_TEXT_SIZE])
+{
+  int percent = (int)floor(fabs(pan) * 100. + 0.5);
+  if (percent == 0)
+    snprintf(text, VALUE_TEXT_SIZE, "C");
+  else
+    snprintf(text, VALUE_TEXT_SIZE, "%d%c", percent, pan < 0 ? 'L' : 'R');
 }
 
 static int GetSendIndex(MediaTrack* src, MediaTrack* dst)
@@ -286,6 +314,10 @@ public:
   double m_arrow_lastrun = 0;
   double m_frameupd_lastrun = 0;
 
+  char m_display[DISPLAY_SIZE] = {}; // the text, also without a display
+  char m_value_texts[STRIP_COUNT][VALUE_TEXT_SIZE] = {}; // as last written
+  double m_value_display_lastrun = 0;
+
   char m_description[TEXT_SIZE] = "";
   char m_configtmp[TEXT_SIZE] = "";
 
@@ -303,6 +335,36 @@ public:
       return MASTER_FADER < m_size ? MASTER_FADER : -1;
     id -= GetBankOffset();
     return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
+  }
+
+  // Writes the volume or pan that a strip or the master fader controls, or
+  // nothing when there is none.
+  void GetValueText(int strip, bool isPan, char text[VALUE_TEXT_SIZE]) const
+  {
+    text[0] = 0;
+    bool isMaster = strip == MASTER_FADER;
+    MediaTrack* track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
+    if (!track)
+      return;
+
+    // The values that REAPER shows, which follow automation.
+    double volume = 0;
+    double pan = 0;
+    if (m_mode == MODE_SENDS && !isMaster)
+    {
+      int idx = GetSendIndex(track, GetSelectedTrack(0, 0));
+      if (idx < 0)
+        return;
+      int hardwareOutputCount = GetTrackNumSends(track, 1);
+      GetTrackSendUIVolPan(track, hardwareOutputCount + idx, &volume, &pan);
+    }
+    else
+      GetTrackUIVolPan(track, &volume, &pan);
+
+    if (isPan)
+      FormatPan(pan, text);
+    else
+      FormatVolume(volume, text);
   }
 
   void SendFader(int fader, int value)
@@ -345,13 +407,14 @@ public:
   // Writes the text, padded with spaces to `pad` characters.
   void UpdateMackieDisplay(int pos, const char* text, int pad)
   {
-    if (!m_midiout || !text || pos < 0 || pos >= DISPLAY_SIZE)
+    if (!text || pos < 0 || pos >= DISPLAY_SIZE)
       return;
     pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
 
-    char padded[DISPLAY_SIZE];
-    memset(padded, ' ', sizeof(padded));
-    CopyDisplayText(padded, text, pad);
+    memset(m_display + pos, ' ', pad);
+    CopyDisplayText(m_display + pos, text, pad);
+    if (!m_midiout)
+      return;
 
     // One message per row, as a message holds up to 100 characters.
     for (int sent = 0; sent < pad;)
@@ -361,7 +424,7 @@ public:
         std::min(pad - sent, DISPLAY_ROW_SIZE - position % DISPLAY_ROW_SIZE);
       unsigned char data[2 + DISPLAY_ROW_SIZE] = {0x12,
                                                   (unsigned char)position};
-      memcpy(data + 2, padded + sent, size);
+      memcpy(data + 2, m_display + position, size);
       SendSysex(data, 2 + size);
       sent += size;
     }
@@ -380,6 +443,8 @@ public:
     m_last_miscstate = 0;
     m_page = -1;
     ResetCachedVolPanStates();
+    UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
+    memset(m_value_texts, 0, sizeof(m_value_texts));
 
     if (!m_midiout)
       return;
@@ -392,7 +457,6 @@ public:
       SendBankNumber(g_allmcus_bank_offset);
     }
     UpdateModeLeds();
-    UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
     for (int strip = 0; strip < STRIP_COUNT; strip++)
       SetMeterMode(strip);
   }
@@ -844,6 +908,7 @@ public:
   }
 
   void RunOutput();
+  void RunValueDisplay();
   void RunTimeDisplay();
   void RunMeters();
 
@@ -865,8 +930,7 @@ public:
   {
     m_now = time_precise();
 
-    if (g_output_track && !ValidatePtr2(0, g_output_track, "MediaTrack*"))
-      ResolveOutputTrack();
+    ValidateOutputTrack();
 
     if (m_midiin)
       ReadInput();
@@ -949,7 +1013,7 @@ public:
   void SetTrackListChange() override
   {
     ResolveOutputTrack();
-    if (!m_is_default || !m_midiout)
+    if (!m_is_default)
       return;
 
     for (int x = 0; x < STRIP_COUNT; x++)
@@ -958,13 +1022,15 @@ public:
         continue;
 
       // clear item
+      UpdateMackieDisplay(x * STRIP_TEXT_SIZE, "", STRIP_TEXT_SIZE);
+      if (!m_midiout)
+        continue;
       m_pan_lastpos[x] = -1;
       MoveMotor(x, m_flipmode ? panToInt14(0.0) : volToInt14(0.0));
       SendEncoder(x, m_flipmode ? volToChar(0.0) : panToChar(0.0));
       SendButton(0x08 + x, 0); // reset solo
       SendButton(0x10 + x, 0); // reset mute
       SendButton(0x18 + x, 0); // reset selected
-      UpdateMackieDisplay(x * STRIP_TEXT_SIZE, "", STRIP_TEXT_SIZE);
       SetMeterMode(x);
     }
   }
@@ -1061,7 +1127,7 @@ public:
     if (!g_output_track && IsOutputTrackName(title))
       ResolveOutputTrack();
 
-    if (!m_is_default || !m_midiout)
+    if (!m_is_default)
       return;
     int id = GetStripIndex(trackid);
     if (id < 0 || id >= STRIP_COUNT)
@@ -1256,11 +1322,34 @@ static void parseParms(const char* str, int parms[PARM_COUNT])
 
 void CSurf_MCULive::RunOutput()
 {
+  RunValueDisplay();
   if (!m_midiout)
     return;
   if (!m_is_mcuex)
     RunTimeDisplay();
   RunMeters();
+}
+
+// Writes the values on the V-Pots to the second row when they have changed, so
+// text that a script wrote there stays until then.
+void CSurf_MCULive::RunValueDisplay()
+{
+  if (m_now - m_value_display_lastrun < VALUE_DISPLAY_SECONDS)
+    return;
+  m_value_display_lastrun = m_now;
+
+  for (int i = 0; i < STRIP_COUNT; i++)
+  {
+    char text[VALUE_TEXT_SIZE] = "";
+    GetValueText(i, !m_flipmode, text);
+    if (!strcmp(text, m_value_texts[i]))
+      continue;
+    memcpy(m_value_texts[i], text, sizeof(text));
+    // the last character separates the strips
+    text[STRIP_TEXT_SIZE - 1] = 0;
+    UpdateMackieDisplay(DISPLAY_ROW_SIZE + i * STRIP_TEXT_SIZE, text,
+                        STRIP_TEXT_SIZE);
+  }
 }
 
 // Fills the display from the right.
@@ -1715,7 +1804,8 @@ static const char* defstring_SetDisplay =
   "device,pos,message,pad\0"
   "Write to display. 112 characters, 56 per row. Writes pad characters from "
   "pos, "
-  "filled up with spaces.";
+  "filled up with spaces. With the default operation, a track name or value "
+  "replaces the text of its strip when it changes.";
 
 static void SetDisplay(int device, int pos, const char* message, int pad)
 {
@@ -1763,6 +1853,28 @@ static int SetButtonValue(int device, int button, int value)
     return -1;
   mcu->SendButton(button, value);
   return value;
+}
+
+static const char* defstring_GetFaderText =
+  "int\0int,int,char*,int\0"
+  "device,faderIdx,textOut,textOut_sz\0"
+  "Gets the value that a zero-indexed fader controls as text, such as -3.5 dB "
+  "without the unit, or 50L for a pan. Empty when the fader controls nothing. "
+  "Returns the number of characters, or -1 for an unknown device or fader.";
+
+static int GetFaderText(int device, int faderIdx, char* textOut, int textOut_sz)
+{
+  textOut[0] = 0;
+  CSurf_MCULive* mcu = GetSurface(device);
+  if (!mcu || !IsInRange(faderIdx, FADER_COUNT))
+    return -1;
+  if (!mcu->m_is_default || faderIdx > MASTER_FADER)
+    return 0;
+  ValidateOutputTrack(); // a script may have just deleted it
+  char text[VALUE_TEXT_SIZE] = "";
+  mcu->GetValueText(faderIdx, mcu->m_flipmode, text);
+  snprintf(textOut, textOut_sz, "%s", text);
+  return (int)strlen(text);
 }
 
 static const char* defstring_GetFaderValue =
@@ -1919,6 +2031,23 @@ static int GetDevice(int device, int type)
   return type == 0 ? mcu->m_midi_in_dev : mcu->m_midi_out_dev;
 }
 
+static const char* defstring_GetDisplay =
+  "int\0int,char*,int\0"
+  "device,textOut,textOut_sz\0"
+  "Gets the text of the display: 112 characters, 56 per row and 7 per strip. "
+  "Works also for a device without a display or a MIDI output. Returns the "
+  "number of characters, or -1 for an unknown device.";
+
+static int GetDisplay(int device, char* textOut, int textOut_sz)
+{
+  textOut[0] = 0;
+  CSurf_MCULive* mcu = GetSurface(device);
+  if (!mcu)
+    return -1;
+  snprintf(textOut, textOut_sz, "%.*s", DISPLAY_SIZE, mcu->m_display);
+  return DISPLAY_SIZE;
+}
+
 static const char* defstring_GetMIDIMessage =
   "int\0int,int,int*,int*,int*,int*,char*,int\0"
   "device,msgIdx,statusOut,data1Out,data2Out,frame_offsetOut,"
@@ -1981,6 +2110,23 @@ static int GetMIDIMessage(int device, int msgIdx, int* statusOut, int* data1Out,
   return inbox->count;
 }
 
+static const char* defstring_GetMode =
+  "int\0int,bool*\0"
+  "device,isFlipOut\0"
+  "Gets what the device controls: 1 = tracks, 2 = sends to the selected track, "
+  "0 = nothing, since a script has disabled the default operation, or -1 for "
+  "an unknown device. Flip swaps the faders and the V-Pots.";
+
+static int GetMode(int device, bool* isFlipOut)
+{
+  CSurf_MCULive* mcu = GetSurface(device);
+  bool isDefault = mcu && mcu->m_is_default;
+  *isFlipOut = isDefault && mcu->m_flipmode;
+  if (!mcu)
+    return -1;
+  return isDefault ? mcu->m_mode : 0;
+}
+
 static const char* defstring_SendMIDIMessage =
   "int\0int,int,int,int,const char*,int\0"
   "device,status,data1,data2,msgInOptional,msgInOptional_sz\0"
@@ -2037,9 +2183,12 @@ void RegisterAPI()
   const ApiFunction functions[] = {
     API_FUNCTION(GetButtonValue),
     API_FUNCTION(GetDevice),
+    API_FUNCTION(GetDisplay),
     API_FUNCTION(GetEncoderValue),
+    API_FUNCTION(GetFaderText),
     API_FUNCTION(GetFaderValue),
     API_FUNCTION(GetMIDIMessage),
+    API_FUNCTION(GetMode),
     API_FUNCTION(Map),
     API_FUNCTION(Reset),
     API_FUNCTION(SendMIDIMessage),
