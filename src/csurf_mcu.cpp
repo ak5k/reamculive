@@ -80,6 +80,29 @@ enum
     MODE_SENDS = 2
 };
 
+enum
+{
+    CONTROL_FADER,
+    CONTROL_ENCODER
+};
+
+// What one fader or V-Pot controls
+enum
+{
+    TARGET_NONE,
+    TARGET_VOLUME,
+    TARGET_PAN,
+    TARGET_SEND_VOLUME,
+    TARGET_SEND_PAN
+};
+
+struct Target
+{
+    int type;
+    MediaTrack* track;
+    int send; // counted as the control surface functions do
+};
+
 namespace ReaMCULive
 {
 
@@ -272,6 +295,109 @@ static double GetSendValue(MediaTrack* src, const char* name, double missing)
     return idx < 0 ? missing : GetTrackSendInfo_Value(src, 0, idx, name);
 }
 
+// Gets the value as REAPER shows it, with automation. Returns false when there
+// is none.
+static bool GetTargetValue(const Target* target, double* value)
+{
+    double volume = 0;
+    double pan = 0;
+    switch (target->type)
+    {
+    case TARGET_VOLUME:
+    case TARGET_PAN:
+        if (!GetTrackUIVolPan(target->track, &volume, &pan))
+            return false;
+        *value = target->type == TARGET_PAN ? pan : volume;
+        return true;
+    case TARGET_SEND_VOLUME:
+    case TARGET_SEND_PAN:
+        if (!GetTrackSendUIVolPan(target->track, target->send, &volume, &pan))
+            return false;
+        *value = target->type == TARGET_SEND_PAN ? pan : volume;
+        return true;
+    }
+    return false;
+}
+
+// A relative volume is in dB.
+static void SetTargetValue(const Target* target, double value, bool isRelative)
+{
+    MediaTrack* track = target->track;
+    switch (target->type)
+    {
+    case TARGET_VOLUME:
+        CSurf_SetSurfaceVolume(track, CSurf_OnVolumeChange(track, value, isRelative), NULL);
+        break;
+    case TARGET_PAN:
+        CSurf_SetSurfacePan(track, CSurf_OnPanChange(track, value, isRelative), NULL);
+        break;
+    case TARGET_SEND_VOLUME:
+        CSurf_OnSendVolumeChange(track, target->send, value, isRelative);
+        break;
+    case TARGET_SEND_PAN:
+        CSurf_OnSendPanChange(track, target->send, value, isRelative);
+        break;
+    }
+}
+
+// Writes the value, or nothing when there is none.
+static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
+{
+    double value = 0;
+    text[0] = 0;
+    if (!GetTargetValue(target, &value))
+        return;
+    switch (target->type)
+    {
+    case TARGET_VOLUME:
+    case TARGET_SEND_VOLUME:
+        FormatVolume(value, text);
+        break;
+    case TARGET_PAN:
+    case TARGET_SEND_PAN:
+        FormatPan(value, text);
+        break;
+    }
+}
+
+// Where a fader is when it shows the value, or -1 when there is none
+static int GetTargetPos(const Target* target)
+{
+    double value = 0;
+    if (!GetTargetValue(target, &value))
+        return -1;
+    switch (target->type)
+    {
+    case TARGET_PAN:
+    case TARGET_SEND_PAN:
+        return panToInt14(value);
+    }
+    return volToInt14(value);
+}
+
+static double PosToTargetValue(int type, int pos)
+{
+    switch (type)
+    {
+    case TARGET_PAN:
+    case TARGET_SEND_PAN:
+        return int14ToPan(pos);
+    }
+    return int14ToVol(pos);
+}
+
+static double StepsToTargetChange(int type, int steps)
+{
+    double pan = steps / 31.0;
+    switch (type)
+    {
+    case TARGET_PAN:
+    case TARGET_SEND_PAN:
+        return pan;
+    }
+    return pan * 11.0;
+}
+
 static int GetLowestMode(int modemask)
 {
     for (int mode = MODE_TRACK; mode <= MODE_SENDS; mode++)
@@ -362,49 +488,35 @@ public:
         return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
     }
 
-    // Gets what a strip or the master fader controls, as REAPER shows it with
-    // automation. Returns false when there is nothing.
-    bool GetVolumePan(int strip, double* volume, double* pan) const
+    // The one place that decides what a fader or V-Pot controls. The master fader is
+    // always a track.
+    Target GetTarget(int control, int strip) const
     {
         bool isMaster = strip == MASTER_FADER;
-        MediaTrack* track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
-        if (!track)
-            return false;
+        bool isPan = (control == CONTROL_FADER) == m_flipmode;
+        Target target = {};
+        target.track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
+        if (!target.track)
+            return target;
         if (m_mode != MODE_SENDS || isMaster)
-            return GetTrackUIVolPan(track, volume, pan);
-        int idx = GetSendIndex(track, GetSelectedTrack(0, 0));
-        return idx >= 0 && GetTrackSendUIVolPan(track, GetSurfaceSendIndex(track, idx), volume, pan);
-    }
-
-    // Writes the volume or pan, or nothing when there is none.
-    void GetValueText(int strip, bool isPan, char text[VALUE_TEXT_SIZE]) const
-    {
-        text[0] = 0;
-        double volume = 0;
-        double pan = 0;
-        if (!GetVolumePan(strip, &volume, &pan))
-            return;
-        if (isPan)
-            FormatPan(pan, text);
-        else
-            FormatVolume(volume, text);
-    }
-
-    // Where a fader is when it shows its value, or -1 when it has none
-    int GetValuePos(int fader) const
-    {
-        double volume = 0;
-        double pan = 0;
-        if (!GetVolumePan(fader, &volume, &pan))
-            return -1;
-        return m_flipmode ? panToInt14(pan) : volToInt14(volume);
+        {
+            target.type = isPan ? TARGET_PAN : TARGET_VOLUME;
+            return target;
+        }
+        int idx = GetSendIndex(target.track, GetSelectedTrack(0, 0));
+        if (idx < 0)
+            return target;
+        target.type = isPan ? TARGET_SEND_PAN : TARGET_SEND_VOLUME;
+        target.send = GetSurfaceSendIndex(target.track, idx);
+        return target;
     }
 
     // Whether the value of a fader is between two positions, which is where a
     // fader takes over with the motors off
     bool IsValueBetween(int fader, int from, int to) const
     {
-        int pos = GetValuePos(fader);
+        Target target = GetTarget(CONTROL_FADER, fader);
+        int pos = GetTargetPos(&target);
         return from >= 0 && pos >= 0 && pos >= std::min(from, to) - PICKUP_TOLERANCE
             && pos <= std::max(from, to) + PICKUP_TOLERANCE;
     }
@@ -413,14 +525,15 @@ public:
     // fader has to go to reach it.
     void GetFaderText(int fader, char text[VALUE_TEXT_SIZE]) const
     {
-        GetValueText(fader, m_flipmode, text);
+        Target target = GetTarget(CONTROL_FADER, fader);
+        GetTargetText(&target, text);
         int pos = m_known_pos[fader];
         if (!text[0] || AreMotorsOn() || IsValueBetween(fader, pos, pos))
             return;
         if (pos < 0)
             AddPickupMark(text, '?');
         else
-            AddPickupMark(text, pos < GetValuePos(fader) ? '^' : 'v');
+            AddPickupMark(text, pos < GetTargetPos(&target) ? '^' : 'v');
     }
 
     bool AreMotorsOn() const
@@ -564,10 +677,6 @@ public:
 
         if (fader > MASTER_FADER)
             return;
-        bool isMaster = fader == MASTER_FADER;
-        MediaTrack* tr = GetTrackFromID(isMaster ? 0 : fader + GetBankOffset());
-        if (!tr)
-            return;
         if (isIgnored)
         {
             m_repos_faders = AreMotorsOn();
@@ -578,29 +687,12 @@ public:
         if (!m_is_picked_up[fader])
             return;
 
-        int idx = -1;
-        bool isSend = m_mode == MODE_SENDS && !isMaster;
-        if (isSend)
-        {
-            idx = GetSendIndex(tr, GetSelectedTrack(0, 0));
-            if (idx < 0)
-                return;
-            idx = GetSurfaceSendIndex(tr, idx);
-        }
-
+        Target target = GetTarget(CONTROL_FADER, fader);
+        if (!target.type)
+            return;
         if (AreMotorsOn() && m_midiout)
             SendMotor(fader, value);
-
-        double level = m_flipmode ? int14ToPan(value) : int14ToVol(value);
-        if (isSend)
-            if (m_flipmode)
-                CSurf_OnSendPanChange(tr, idx, level, false);
-            else
-                CSurf_OnSendVolumeChange(tr, idx, level, false);
-        else if (m_flipmode)
-            CSurf_SetSurfacePan(tr, CSurf_OnPanChange(tr, level, false), NULL);
-        else
-            CSurf_SetSurfaceVolume(tr, CSurf_OnVolumeChange(tr, level, false), NULL);
+        SetTargetValue(&target, PosToTargetValue(target.type, value), false);
     }
 
     void OnRotaryEncoder(int encoder, int value)
@@ -611,27 +703,8 @@ public:
         if (!m_is_default)
             return;
 
-        MediaTrack* tr = GetTrackFromID(encoder + GetBankOffset());
-        if (!tr)
-            return;
-
-        double pan = steps / 31.0;
-        double volume = pan * 11.0;
-        if (m_mode == MODE_SENDS)
-        {
-            int idx = GetSendIndex(tr, GetSelectedTrack(0, 0));
-            if (idx < 0)
-                return;
-            idx = GetSurfaceSendIndex(tr, idx);
-            if (m_flipmode)
-                CSurf_OnSendVolumeChange(tr, idx, volume, true);
-            else
-                CSurf_OnSendPanChange(tr, idx, pan, true);
-        }
-        else if (m_flipmode)
-            CSurf_SetSurfaceVolume(tr, CSurf_OnVolumeChange(tr, volume, true), NULL);
-        else
-            CSurf_SetSurfacePan(tr, CSurf_OnPanChange(tr, pan, true), NULL);
+        Target target = GetTarget(CONTROL_ENCODER, encoder);
+        SetTargetValue(&target, StepsToTargetChange(target.type, steps), true);
     }
 
     void OnJogWheel(int value)
@@ -1428,7 +1501,8 @@ void CSurf_MCULive::RunValueDisplay()
     for (int i = 0; i < STRIP_COUNT; i++)
     {
         char text[VALUE_TEXT_SIZE] = "";
-        GetValueText(i, !m_flipmode, text);
+        Target target = GetTarget(CONTROL_ENCODER, i);
+        GetTargetText(&target, text);
         if (!isStale && !strcmp(text, m_value_texts[i]))
             continue;
         memcpy(m_value_texts[i], text, sizeof(text));
