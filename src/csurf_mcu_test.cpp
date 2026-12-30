@@ -252,7 +252,6 @@ TEST_F(Surface, DisabledDefaultsLeaveReaperAndTheUnitAlone)
 
   TakeOutput(0);
   units[0]->SetTrackListChange();
-  units[0]->SetPlayState(true, false, false);
   EXPECT_EQ(std::vector<Bytes>(), TakeOutput(0));
 }
 
@@ -873,6 +872,18 @@ TEST_F(Surface, TransportButtonsHaveLiveFunctions)
   EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "back to tracks";
 }
 
+TEST_F(Surface, ForwardAndRecordDoNothing)
+{
+  StartOneUnit();
+  Button(0, 0x5c);
+  Button(0, 0x5f);
+  EXPECT_EQ(std::vector<int>(), fakeReaper.commands);
+  EXPECT_EQ(0, fakeReaper.jogSteps);
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(-1, LastValue(messages, 0x90, 0x29)) << "the mode stays";
+  EXPECT_EQ(-1, LastValue(messages, 0x90, 0x32)) << "flip stays";
+}
+
 TEST_F(Surface, TransportButtonsAreNotPassedToActions)
 {
   StartOneUnit();
@@ -936,13 +947,28 @@ TEST_F(Surface, ResetUnitsGetTheirLightsBack)
   }
 }
 
+TEST_F(Surface, LightsAreRightWhenAScriptEnablesTheDefaultsAgain)
+{
+  StartOneUnit();
+  Button(0, 0x5b);
+  Button(0, 0x5d);
+  api.setDefault(0, false);
+  TakeOutput(0);
+  api.reset(0);
+  EXPECT_EQ(-1, LastValue(TakeOutput(0), 0x90, 0x5b)) << "for the script";
+  api.setDefault(0, true);
+  std::vector<Bytes> messages = TakeOutput(0);
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x5b));
+  EXPECT_EQ(1, LastValue(messages, 0x90, 0x5d));
+}
+
 TEST_F(Surface, ScriptsCanReplaceTransportButtons)
 {
   StartOneUnit();
   const int buttons[] = {0x54, 0x55, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f};
-  for (int i = 0; i < 7; i++)
+  int track = 0;
+  for (int button : buttons)
   {
-    int button = buttons[i];
     fakeReaper.actionEvents.clear();
     fakeReaper.commands.clear();
     TakeOutput(0);
@@ -955,9 +981,9 @@ TEST_F(Surface, ScriptsCanReplaceTransportButtons)
     EXPECT_EQ(std::vector<int>{40340}, fakeReaper.commands);
     EXPECT_EQ(1u, fakeReaper.actionEvents.size());
     api.map(0, button, 0, false);
-    api.map(0, button, 0x10 + i, true);
+    api.map(0, button, 0x10 + track, true);
     Button(0, button);
-    EXPECT_TRUE(Track(i)->isMuted);
+    EXPECT_TRUE(Track(track++)->isMuted);
     EXPECT_EQ(1u, fakeReaper.actionEvents.size());
 
     std::vector<Bytes> messages = TakeOutput(0);

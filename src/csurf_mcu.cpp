@@ -759,9 +759,9 @@ public:
       m_meter_db[i] = -2 * VU_BOTTOM;
     for (int i = 0; i < BUTTON_COUNT; i++)
     {
-      // Marker, nudge, and rewind to record have default functions.
-      bool isTransport = i == 0x54 || i == 0x55 || (i >= 0x5b && i <= 0x5f);
-      m_buttons_passthrough[i] = i > 0x32 && !isTransport;
+      // Marker, nudge, and rewind to record, which are for live functions
+      bool isReserved = i == 0x54 || i == 0x55 || (i >= 0x5b && i <= 0x5f);
+      m_buttons_passthrough[i] = i > 0x32 && !isReserved;
       m_press_only_buttons[i] = true;
     }
 
@@ -1683,7 +1683,7 @@ static const char* defstring_SetButtonPassthrough =
   "Set button as MIDI passthrough, which can trigger actions in REAPER's "
   "action "
   "list. By default buttons from 0x33 are set, except 0x54, 0x55 and 0x5b .. "
-  "0x5f, which have default functions. A command from MCULive_Map takes "
+  "0x5f. A command from MCULive_Map takes "
   "priority.";
 
 static int SetButtonPassthrough(int device, int button, bool isSet)
@@ -1707,6 +1707,7 @@ static void SetDefault(int device, bool isSet)
     return;
   mcu->m_is_default = isSet;
   memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due));
+  mcu->UpdateModeLeds();
 }
 
 static const char* defstring_SetDisplay =
