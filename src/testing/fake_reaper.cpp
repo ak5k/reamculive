@@ -518,23 +518,29 @@ static void FakeResetAllCachedVolPanStates()
         surface->ResetCachedVolPanStates();
 }
 
+// Tells one thing at a time to all surfaces, as REAPER does.
 static void FakeUpdateAllExternalSurfaces()
 {
     fakeReaper.refreshCount++;
-    for (IReaperControlSurface* surface : fakeReaper.surfaces)
-    {
+    std::vector<IReaperControlSurface*>& surfaces = fakeReaper.surfaces;
+    for (IReaperControlSurface* surface : surfaces)
         surface->SetTrackListChange();
-        for (int i = 0; i <= (int)fakeReaper.tracks.size(); i++)
-        {
-            MediaTrack* track = FakeTrackFromID(i, true);
-            const FakeTrack* fake = ToFake(track);
-            surface->SetTrackTitle(track, fake->name.c_str());
+    for (int i = 0; i <= (int)fakeReaper.tracks.size(); i++)
+    {
+        MediaTrack* track = FakeTrackFromID(i, true);
+        const FakeTrack* fake = ToFake(track);
+        for (IReaperControlSurface* surface : surfaces)
             surface->SetSurfaceVolume(track, fake->volume);
+        for (IReaperControlSurface* surface : surfaces)
             surface->SetSurfacePan(track, fake->pan);
+        for (IReaperControlSurface* surface : surfaces)
+            surface->SetTrackTitle(track, fake->name.c_str());
+        for (IReaperControlSurface* surface : surfaces)
             surface->SetSurfaceMute(track, fake->isMuted);
+        for (IReaperControlSurface* surface : surfaces)
             surface->SetSurfaceSolo(track, fake->isSoloed);
+        for (IReaperControlSurface* surface : surfaces)
             surface->SetSurfaceSelected(track, fake->isSelected);
-        }
     }
 }
 

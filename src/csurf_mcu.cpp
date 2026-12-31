@@ -655,6 +655,8 @@ public:
     bool m_repos_faders = false;
     int m_encoder_pos[STRIP_COUNT] = {};
     double m_pan_lasttouch[STRIP_COUNT] = {};
+    MediaTrack* m_moved_tracks[CONTROL_COUNT][FADER_COUNT] = {}; // what the last move changed,
+    int m_moved_types[CONTROL_COUNT][FADER_COUNT] = {};          // as a track and a TARGET_
 
     double m_meter_db[STRIP_COUNT];
     double m_meter_time[STRIP_COUNT] = {};
@@ -705,6 +707,13 @@ public:
             return -1;
         id -= GetBankOffset();
         return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
+    }
+
+    bool IsOnMasterFader(MediaTrack* track) const
+    {
+        if (MASTER_FADER >= m_size)
+            return false;
+        return g_output_track ? track == g_output_track : CSurf_TrackToID(track, true) == 0;
     }
 
     // Returns -1 when the effect that was shown is gone.
@@ -962,6 +971,8 @@ public:
             return;
 
         Target target = GetTarget(CONTROL_FADER, fader);
+        m_moved_tracks[CONTROL_FADER][fader] = target.track;
+        m_moved_types[CONTROL_FADER][fader] = target.type;
         if (!target.type)
         {
             m_vol_lastpos[fader] = -1; // the motor is not there anymore
@@ -987,6 +998,8 @@ public:
             return;
 
         Target target = GetTarget(CONTROL_ENCODER, encoder);
+        m_moved_tracks[CONTROL_ENCODER][encoder] = target.track;
+        m_moved_types[CONTROL_ENCODER][encoder] = target.type;
         double change = steps / 31.0;
         if (target.type == TARGET_PARAMETER)
             TurnParameter(encoder, &target, steps);
@@ -1974,8 +1987,7 @@ public:
             ShowVolume(id, m_mode == MODE_SENDS ? GetSendValue(trackid, "D_VOL", 0.0) : volume);
 
         // The output track can be on a strip and on the master fader.
-        bool isOnMasterFader = g_output_track ? trackid == g_output_track : id == MASTER_FADER;
-        if (isOnMasterFader && !IsFlipped())
+        if (IsOnMasterFader(trackid) && !IsFlipped())
             MoveMotor(MASTER_FADER, volToInt14(volume));
     }
 
@@ -1992,11 +2004,10 @@ public:
         if (!m_is_default || !m_midiout)
             return;
         int id = GetStripIndex(trackid);
-        if (id < 0)
-            return;
-        if (m_mode == MODE_SENDS && id < STRIP_COUNT)
-            pan = GetSendValue(trackid, "D_PAN", 0.0);
-        ShowPan(id, pan);
+        if (id >= 0 && id < STRIP_COUNT)
+            ShowPan(id, m_mode == MODE_SENDS ? GetSendValue(trackid, "D_PAN", 0.0) : pan);
+        if (IsOnMasterFader(trackid))
+            ShowPan(MASTER_FADER, pan);
     }
 
     void ShowPan(int id, double pan)
@@ -2067,22 +2078,39 @@ public:
         UpdateMackieDisplay(id * STRIP_TEXT_SIZE, text, STRIP_TEXT_SIZE);
     }
 
+    // REAPER writes automation of the volume or pan of a track that is touched. The
+    // controls of a script, of sends and of effects don't touch any.
     bool GetTouchState(MediaTrack* trackid, int isPan) override
     {
-        if (isPan != 0 && isPan != 1)
+        if (!m_is_default || (isPan != 0 && isPan != 1))
             return false;
 
         double now = time_precise();
         bool isOnFader = IsFlipped() == (isPan != 0);
-        if (isOnFader && trackid == g_output_track && IsFaderTouched(MASTER_FADER, now))
+        if (isOnFader && IsTouchedFor(CONTROL_FADER, MASTER_FADER, trackid, isPan, now) && IsOnMasterFader(trackid))
             return true;
 
         int id = GetStripIndex(trackid);
-        if (id < 0)
+        if (m_mode == MODE_SENDS || id < 0 || id >= STRIP_COUNT)
             return false;
-        if (isOnFader)
-            return IsFaderTouched(id, now);
-        return id < STRIP_COUNT && IsEncoderTouched(id, now);
+        return IsTouchedFor(isOnFader ? CONTROL_FADER : CONTROL_ENCODER, id, trackid, isPan, now);
+    }
+
+    // A control that counts as touched because it was moved can have got another
+    // track or value since then.
+    bool IsTouchedFor(int control, int strip, MediaTrack* track, bool isPan, double now) const
+    {
+        bool isTouched = control == CONTROL_FADER ? IsFaderTouched(strip, now) : IsEncoderTouched(strip, now);
+        if (!isTouched || (control == CONTROL_FADER && HasTouchState(strip)))
+            return isTouched;
+        return m_moved_tracks[control][strip] == track
+            && m_moved_types[control][strip] == (isPan ? TARGET_PAN : TARGET_VOLUME);
+    }
+
+    // Whether the unit tells when a finger is on the fader
+    bool HasTouchState(int fader) const
+    {
+        return m_fader_has_sensor[fader] || (m_cfg_flags & CONFIG_FLAG_FADER_TOUCH_MODE);
     }
 
     bool IsEncoderTouched(int encoder, double now) const
@@ -2101,7 +2129,7 @@ public:
             if (!m_is_picked_up[fader] || !IsInControl(fader, m_known_pos[fader], m_known_pos[fader]))
                 return false;
         }
-        if (m_fader_has_sensor[fader] || (m_cfg_flags & CONFIG_FLAG_FADER_TOUCH_MODE))
+        if (HasTouchState(fader))
             return m_fader_touchstate[fader];
         return m_fader_lasttouch[fader] != 0 && now - m_fader_lasttouch[fader] < FAKE_TOUCH_SECONDS;
     }

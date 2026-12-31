@@ -768,6 +768,77 @@ TEST_F(Surface, FadersWithoutASensorCountAsTouchedAfterAMove)
     EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), 0));
 }
 
+TEST_F(Surface, AMoveTouchesOnlyWhatItHasChanged)
+{
+    // REAPER writes automation for what is touched, for three seconds after a move.
+    StartOneUnit();
+    IReaperControlSurface* unit = units[0];
+    fakeReaper.pendingInput[0] = {
+        {0xe0, 0x00, 0x20},
+        {0xb0, 0x10, 0x01}
+    }; // volume and pan of track 1
+    Run();
+    EXPECT_TRUE(unit->GetTouchState(GetFakeTrack(0), 0));
+    EXPECT_TRUE(unit->GetTouchState(GetFakeTrack(0), 1));
+
+    Button(0, 0x2f); // bank right
+    EXPECT_FALSE(unit->GetTouchState(GetFakeTrack(8), 0));
+    EXPECT_FALSE(unit->GetTouchState(GetFakeTrack(8), 1));
+    Button(0, 0x32); // flip
+    Button(0, 0x2e);
+    fakeReaper.now -= 2.; // still within the three seconds
+    EXPECT_FALSE(unit->GetTouchState(GetFakeTrack(0), 0)) << "is on the V-Pot now, which moved the pan";
+    EXPECT_FALSE(unit->GetTouchState(GetFakeTrack(0), 1)) << "is on the fader now, which moved the volume";
+}
+
+TEST_F(Surface, AHeldFaderTouchesTheTrackOfTheNewBank)
+{
+    StartOneUnit();
+    Button(0, 0x68, PRESS);
+    Button(0, 0x2f);
+    EXPECT_TRUE(units[0]->GetTouchState(GetFakeTrack(8), 0)) << "the finger is still on it";
+    EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), 0));
+}
+
+TEST_F(Surface, MovingASendDoesNotTouchItsTrack)
+{
+    StartOneUnit();
+    AddSend(0, 20, 0.5);
+    Track(20)->isSelected = true;
+    Button(0, 0x29);
+    Button(0, 0x68, PRESS);
+    fakeReaper.pendingInput[0] = {
+        {0xe0, 0x00, 0x20},
+        {0xb0, 0x10, 0x01},
+        {0xe1, 0x00, 0x20}
+    };
+    Run();
+    for (int isPan = 0; isPan < 2; isPan++)
+    {
+        EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), isPan));
+        EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(1), isPan)) << "has no send";
+    }
+
+    Button(0, 0x70, PRESS);
+    EXPECT_TRUE(units[0]->GetTouchState(GetMasterTrack(nullptr), 0)) << "is not a send";
+}
+
+TEST_F(Surface, AUnitOfAScriptTouchesNothing)
+{
+    StartOneUnit();
+    api.setDefault(0, false);
+    Button(0, 0x68, PRESS);
+    Button(0, 0x70, PRESS);
+    fakeReaper.pendingInput[0] = {
+        {0xe0, 0x00, 0x20},
+        {0xb0, 0x10, 0x01}
+    };
+    Run();
+    EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), 0));
+    EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), 1));
+    EXPECT_FALSE(units[0]->GetTouchState(GetMasterTrack(nullptr), 0));
+}
+
 TEST_F(Surface, FlipSwapsFadersAndEncoders)
 {
     StartOneUnit();
@@ -793,6 +864,41 @@ TEST_F(Surface, MasterFaderControlsTheOutputTrack)
     EXPECT_TRUE(units[0]->GetTouchState(GetFakeTrack(10), 0));
     EXPECT_EQ("{11}", fakeReaper.projectState["mculiveout"]);
     EXPECT_EQ(1, fakeReaper.projectStateWriteCount);
+}
+
+TEST_F(Surface, MasterFaderLeavesTheMasterAloneWithAnOutputTrack)
+{
+    StartOneUnit(20);
+    Track(10)->name = "mcu live";
+    Track(10)->pan = -0.5;
+    TrackList_UpdateAllExternalSurfaces();
+    MediaTrack* master = GetMasterTrack(nullptr);
+    Button(0, 0x70, PRESS);
+    EXPECT_TRUE(units[0]->GetTouchState(GetFakeTrack(10), 0));
+    EXPECT_FALSE(units[0]->GetTouchState(master, 0));
+    Button(0, 0x70, RELEASE);
+    TakeOutput(0);
+
+    Button(0, 0x32); // flip
+    EXPECT_EQ(12287, LastFader(TakeOutput(0), 8)) << "the pan of the output track, at 3/4 of the range";
+    units[0]->SetSurfacePan(master, 1.);
+    fakeReaper.now += 1.;
+    Run();
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 8));
+
+    units[0]->SetSurfacePan(GetFakeTrack(10), 1.);
+    fakeReaper.now += 1.;
+    Run();
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
+
+    Button(0, 0x01); // page 2 has the output track on strip 3 too
+    TakeOutput(0);
+    units[0]->SetSurfacePan(GetFakeTrack(10), 0.);
+    fakeReaper.now += 1.;
+    Run();
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(8192, LastFader(messages, 2));
+    EXPECT_EQ(8192, LastFader(messages, 8));
 }
 
 TEST_F(Surface, MasterFaderReturnsToTheMasterWhenTheOutputTrackIsDeleted)
@@ -1283,6 +1389,7 @@ TEST_F(Surface, MasterFaderTouchSurvivesADeletedOutputTrack)
     Start({NO_MOTORS}, 20);
     Track(10)->name = "mcu live";
     TrackList_UpdateAllExternalSurfaces();
+    Button(0, 0x70, PRESS); // the finger stays on it
     Fader(0, 8, UNITY);
     Track(10)->volume = 0.001;
     MediaTrack* master = GetMasterTrack(nullptr);
