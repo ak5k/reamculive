@@ -1055,13 +1055,19 @@ static int FakeGetPlayState()
 
 static double FakeGetPosition()
 {
-    return 0.;
+    return fakeReaper.position;
+}
+
+// One measure takes two seconds.
+static double FakeTimeToBeats(ReaProject*, double time, int* measures, int*, double*, int*)
+{
+    *measures = (int)floor(time / 2.);
+    return time * 2. - *measures * 4;
 }
 
 static void* FakeProjectConfigVarAddr(ReaProject*, int offset)
 {
-    static double values[8] = {};
-    return &values[offset];
+    return &fakeReaper.projectConfig[offset];
 }
 
 static int FakePlugin_register(const char* name, void* pointer)
@@ -1189,6 +1195,7 @@ void ResetFakeReaper(int trackCount)
     FAKE(GetPlayState, FakeGetPlayState);
     FAKE(GetPlayPosition, FakeGetPosition);
     FAKE(GetCursorPosition, FakeGetPosition);
+    FAKE(TimeMap2_timeToBeats, FakeTimeToBeats);
     FAKE(projectconfig_var_addr, FakeProjectConfigVarAddr);
     FAKE(plugin_register, FakePlugin_register);
     FAKE(realloc_cmd_ptr, FakeRealloc);

@@ -124,8 +124,10 @@ struct FakeReaper
     int jogSteps = 0;
     int refreshCount = 0;
     int playState = 0;
-    int project = 1;     // the active one, which has the tracks; other projects have none
-    int windowCount = 0; // effect windows opened so far
+    double position = 0.;         // of the cursor, in seconds
+    double projectConfig[8] = {}; // by the offsets of the HostConfig
+    int project = 1;              // the active one, which has the tracks; other projects have none
+    int windowCount = 0;          // effect windows opened so far
     FakeFocus focus;
     bool hasChainSelection = true;            // the setting chain_sel, since REAPER 7.06
     std::vector<FakeEffect> installedEffects; // with the defaults of the user

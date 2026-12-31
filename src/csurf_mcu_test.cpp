@@ -568,6 +568,26 @@ TEST_F(Surface, VolumeMetersFallOverTime)
     EXPECT_EQ(12, api.setMeterValue(0, 0, 1., 1));
 }
 
+TEST_F(Surface, MetersGoOnAfterABrokenPeak)
+{
+    StartOneUnit();
+    for (double peak : {HUGE_VAL, (double)NAN})
+    {
+        Track(0)->peak = peak; // from a plug-in with an error
+        fakeReaper.now += 1.;
+        Run();
+        fakeReaper.now += 10.;
+        TakeOutput(0);
+        Track(0)->peak = 0.5;
+        Run();
+        int level = -1;
+        for (const Bytes& message : TakeOutput(0))
+            if (message[0] == 0xd0 && message[1] >> 4 == 0)
+                level = message[1] & 0x0f;
+        EXPECT_EQ(10, level) << peak;
+    }
+}
+
 TEST_F(Surface, DisplayTextStaysOnTheDisplay)
 {
     StartOneUnit();
@@ -1674,6 +1694,50 @@ TEST_F(Surface, TimeDisplayIsRepeatedEveryTwoSeconds)
     fakeReaper.now += 2.;
     Run();
     EXPECT_EQ('0', LastValue(TakeOutput(0), 0xb0, 0x40));
+}
+
+TEST_F(Surface, TimeDisplayShowsNegativeTimesWithASign)
+{
+    struct
+    {
+        int mode; // 0 time, 1 measures and beats, 3 seconds
+        double position;
+        double timeOffset;
+        int measureOffset;
+        const char* text;
+    } const cases[] = {
+        {0, 5.25,      0.,   0, "   0005250"},
+        {0, 5.25,    -10.,   0, "  -0004750"},
+        {0,   0., -3725.5,   0, " -10205500"},
+        {0,   0., -36000.,   0, "-100000000"},
+        {3, 5.25,      0.,   0, "      5 25"},
+        {3, 5.25,    -10.,   0, "     -4 75"},
+        {3,  9.5,    -10.,   0, "     -0 50"},
+        {1, 4.75,      0.,   0, "  3 2  500"},
+        {1, 4.75,      0.,  -5, " -2 2  500"},
+        {1, 4.75,      0., -15, "-12 2  500"},
+    };
+
+    StartOneUnit();
+    int number = 0;
+    for (const auto& test : cases)
+    {
+        SCOPED_TRACE(number++);
+        fakeReaper.position = test.position;
+        *(int*)projectconfig_var_addr(nullptr, ReaMCULive::g_host_config.timeMode2) = test.mode;
+        *(double*)projectconfig_var_addr(nullptr, ReaMCULive::g_host_config.timeOffset) = test.timeOffset;
+        *(int*)projectconfig_var_addr(nullptr, ReaMCULive::g_host_config.measureOffset) = test.measureOffset;
+        fakeReaper.now += 3.;
+        Run();
+        std::vector<Bytes> messages = TakeOutput(0);
+        std::string text;
+        for (int i = 9; i >= 0; i--)
+        {
+            int value = LastValue(messages, 0xb0, 0x40 + i);
+            text += value > 0 ? (char)value : ' ';
+        }
+        EXPECT_EQ(test.text, text);
+    }
 }
 
 // The strips whose values on the second row were sent

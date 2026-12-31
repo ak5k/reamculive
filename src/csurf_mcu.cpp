@@ -2500,6 +2500,16 @@ void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool is
     UpdateMackieDisplay(row * DISPLAY_ROW_SIZE + strip * STRIP_TEXT_SIZE, shown, STRIP_TEXT_SIZE);
 }
 
+// Puts the sign of a negative number before its first digit, if there is room.
+static void AddMinus(unsigned char display[10])
+{
+    int first = 0;
+    while (first < 10 && !display[first])
+        first++;
+    if (first > 0)
+        display[first - 1] = '-';
+}
+
 // Fills the display from the right.
 static void AlignTimeText(unsigned char display[10], const char* text)
 {
@@ -2528,8 +2538,11 @@ void CSurf_MCULive::RunTimeDisplay()
 
     if (tmode == 3) // seconds
     {
-        snprintf(buf, sizeof(buf), "%d %02d", (int)pp, ((int)(pp * 100.0)) % 100);
+        double seconds = fabs(pp);
+        snprintf(buf, sizeof(buf), "%d %02d", (int)seconds, ((int)(seconds * 100.0)) % 100);
         AlignTimeText(bla, buf);
+        if (pp < 0)
+            AddMinus(bla);
     }
     else if (tmode == 4) // samples
     {
@@ -2571,12 +2584,15 @@ void CSurf_MCULive::RunTimeDisplay()
         int fracbeats = (int)(1000.0 * beats);
 
         int* measptr = (int*)projectconfig_var_addr(NULL, g_host_config.measureOffset);
-        int nm = num_measures + 1 + (measptr ? *measptr : 0);
+        int measure = num_measures + 1 + (measptr ? *measptr : 0);
+        int nm = abs(measure);
         if (nm >= 100)
             bla[0] = '0' + (nm / 100) % 10; // bars hund
         if (nm >= 10)
             bla[1] = '0' + (nm / 10) % 10; // barstens
         bla[2] = '0' + (nm) % 10;          // bars
+        if (measure < 0)
+            AddMinus(bla);
 
         int nb = (int)nbeats + 1;
         if (nb >= 10)
@@ -2589,8 +2605,9 @@ void CSurf_MCULive::RunTimeDisplay()
     }
     else
     {
-        int ipp = (int)pp;
-        int fr = (int)((pp - ipp) * 1000.0);
+        double seconds = fabs(pp);
+        int ipp = (int)seconds;
+        int fr = (int)((seconds - ipp) * 1000.0);
 
         if (ipp >= 360000)
             bla[0] = '0' + (ipp / 360000) % 10; // hours hundreds
@@ -2606,6 +2623,8 @@ void CSurf_MCULive::RunTimeDisplay()
         bla[7] = '0' + (fr / 100) % 10;
         bla[8] = '0' + (fr / 10) % 10;
         bla[9] = '0' + (fr % 10); // frames
+        if (pp < 0)
+            AddMinus(bla);
     }
 
     if (m_mackie_lasttime_mode != tmode)
@@ -2645,8 +2664,10 @@ void CSurf_MCULive::RunMeters()
         MediaTrack* t = GetTrackFromID(x + GetBankOffset());
         if (!t)
             continue;
-        double db = VAL2DB((Track_GetPeakInfo(t, 0) + Track_GetPeakInfo(t, 1)) * 0.5);
-        if (db < m_meter_db[x]) // the unit lets its meters fall by itself
+        // Not above the meter, as a plug-in with an error can have an infinite peak, which
+        // would never fall. Such a peak can also be no number, which is not >= anything.
+        double db = std::min(VAL2DB((Track_GetPeakInfo(t, 0) + Track_GetPeakInfo(t, 1)) * 0.5), 0.);
+        if (!(db >= m_meter_db[x])) // the unit lets its meters fall by itself
             continue;
         m_meter_db[x] = db;
         SendMeter(x, dbToMeterLevel(db));
@@ -2803,7 +2824,7 @@ static const char* defstring_Map =
     "int\0int,int,int,bool\0"
     "device,button,command_id,isRemap\0"
     "Maps MCU Live device# button# to REAPER command ID. E.g. "
-    "reaper.MCULive_Map(0,0x5b, 40340) maps MCU Rewind to \"Track: Unsolo all "
+    "reaper.MCULive_Map(0, 0x5b, 40340, false) maps MCU Rewind to \"Track: Unsolo all "
     "tracks\". " //
     "Or remap button to another button if your MCU button layout doesnt play "
     "nicely with default MCULive mappings. "
