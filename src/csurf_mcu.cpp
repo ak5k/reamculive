@@ -78,6 +78,8 @@
 #define PORT_RELEASE_MS 3000
 #define PORT_RETRY_MS   50
 
+#define ACTION_MAX 256 // that buttons can ask for in one Run()
+
 #define DOUBLE_CLICK_SECONDS         0.250
 #define FAKE_TOUCH_SECONDS           3.0
 #define ARROW_REPEAT_SECONDS         0.1
@@ -134,6 +136,14 @@ struct ParameterMove
     double wanted;
     double result;
     bool isHeld; // until TrackFX_EndParamEdit()
+};
+
+// What a button asks REAPER to do
+struct ButtonAction
+{
+    int command; // or 0 to pass the button to the action list
+    int button;
+    int modifiers;
 };
 
 // The effect that has the focus in REAPER, or had it last while its window is open
@@ -618,6 +628,8 @@ public:
     int m_button_states[BUTTON_COUNT] = {};
     int m_button_last = -1;
     double m_button_last_time = 0;
+    ButtonAction m_actions[ACTION_MAX]; // for the end of this Run()
+    int m_action_count = 0;
 
     int m_page = -1; // lit page button
     int m_mode = MODE_TRACK;
@@ -1598,14 +1610,32 @@ public:
             g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
     }
 
-    void PassToActions(int button)
+    void AddAction(int command, int button)
     {
-        MIDI_event_t evt = {
-            0,
-            3,
-            {(unsigned char)(0xbf - m_mackie_modifiers), (unsigned char)button}
-        };
-        kbd_OnMidiEvent(&evt, -1);
+        if (m_action_count < ACTION_MAX)
+            m_actions[m_action_count++] = {command, button, m_mackie_modifiers};
+    }
+
+    // REAPER deletes the surface at once when an action quits it, resets the control
+    // surface devices, or shows a window while the user removes the surface.
+    void RunActions()
+    {
+        for (int i = 0; i < m_action_count; i++)
+        {
+            ButtonAction action = m_actions[i];
+            MIDI_event_t event = {
+                0,
+                3,
+                {(unsigned char)(0xbf - action.modifiers), (unsigned char)action.button}
+            };
+            if (action.command)
+                Main_OnCommand(action.command, 0);
+            else
+                kbd_OnMidiEvent(&event, -1);
+            if (std::find(g_mcu_list.begin(), g_mcu_list.end(), this) == g_mcu_list.end())
+                return; // deleted, so nothing may use it anymore
+        }
+        m_action_count = 0;
     }
 
     void OnButton(int button, int velocity)
@@ -1630,9 +1660,9 @@ public:
             g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
 
         if (m_button_map[button])
-            Main_OnCommand(m_button_map[button], 0);
+            AddAction(m_button_map[button], button);
         else if (m_buttons_passthrough[button])
-            PassToActions(button);
+            AddAction(0, button);
         else if (m_is_default)
             OnDefaultButton(button, isPressed);
     }
@@ -1925,6 +1955,7 @@ public:
         }
 
         RunMotors();
+        RunActions(); // last, as it can delete this surface
     }
 
     void RunMotors()

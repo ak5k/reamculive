@@ -622,6 +622,61 @@ TEST_F(Surface, MappedButtonsRunTheirCommand)
     }
 }
 
+// REAPER deletes the surfaces while it quits, resets its control surface devices or
+// has new settings, also when a button of the surface has asked for it.
+static void DeleteSurfaces()
+{
+    for (IReaperControlSurface* surface : fakeReaper.surfaces)
+        delete surface;
+    fakeReaper.surfaces.clear();
+}
+
+TEST_F(Surface, ButtonsCanDeleteTheirSurface)
+{
+    for (int isMapped = 0; isMapped < 2; isMapped++)
+    {
+        SCOPED_TRACE(isMapped);
+        StartOneUnit();
+        if (isMapped)
+            api.map(0, 0x36, 42348, false);
+        fakeReaper.onCommand = DeleteSurfaces;
+        fakeReaper.pendingInput[0] = {
+            {0x90, 0x36, PRESS},
+            {0x90, 0x10, PRESS},
+            {0x90, 0x37, PRESS}
+        };
+        fakeReaper.now += 1.;
+        units[0]->Run();
+        units.clear();
+        EXPECT_EQ(1u, fakeReaper.commands.size() + fakeReaper.actionEvents.size()) << "none after the deletion";
+        EXPECT_TRUE(Track(0)->isMuted);
+        EXPECT_EQ(0, api.getDevice(-1, 0));
+    }
+}
+
+TEST_F(Surface, ActionsOfOneUpdateRunInOrder)
+{
+    StartOneUnit();
+    api.map(0, 0x37, 40340, false);
+    // F1 with shift, F2, and F3 without shift
+    fakeReaper.pendingInput[0] = {
+        {0x90, 0x46, PRESS},
+        {0x90, 0x36, PRESS},
+        {0x90, 0x37, PRESS},
+        {0x90, 0x46,     0},
+        {0x90, 0x38, PRESS}
+    };
+    Run();
+    Run();
+    EXPECT_EQ(std::vector<int>{40340}, fakeReaper.commands);
+    const std::vector<Bytes> expected = {
+        {0xbe, 0x46, 0},
+        {0xbe, 0x36, 0},
+        {0xbf, 0x38, 0}
+    };
+    EXPECT_EQ(expected, fakeReaper.actionEvents);
+}
+
 TEST_F(Surface, PressAndReleaseButtonsActOnBoth)
 {
     StartOneUnit();

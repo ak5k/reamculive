@@ -1020,11 +1020,15 @@ static double FakeSLIDER2DB(double position)
 static void FakeMain_OnCommand(int command, int)
 {
     fakeReaper.commands.push_back(command);
+    if (fakeReaper.onCommand)
+        fakeReaper.onCommand();
 }
 
 static void FakeKbd_OnMidiEvent(MIDI_event_t* event, int)
 {
     fakeReaper.actionEvents.push_back(Bytes(event->midi_message, event->midi_message + 3));
+    if (fakeReaper.onCommand)
+        fakeReaper.onCommand();
 }
 
 static void FakeOnArrow(int, bool)

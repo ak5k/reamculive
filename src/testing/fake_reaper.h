@@ -106,6 +106,7 @@ struct FakeReaper
     std::map<std::string, void*> registered;
 
     std::vector<int> commands;       // from Main_OnCommand
+    void (*onCommand)() = nullptr;   // what a command does at once, also from kbd_OnMidiEvent
     std::vector<Bytes> actionEvents; // from kbd_OnMidiEvent
     int arrowCount = 0;
     int jogSteps = 0;
