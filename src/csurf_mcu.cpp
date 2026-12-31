@@ -675,6 +675,7 @@ public:
     double m_fader_lasttouch[FADER_COUNT] = {};
     double m_fader_lastmove = 0;
     bool m_repos_faders = false;
+    bool m_has_master_volume = true; // otherwise the master fader does nothing
     int m_encoder_pos[STRIP_COUNT] = {};
     double m_pan_lasttouch[STRIP_COUNT] = {};
     MediaTrack* m_moved_tracks[CONTROL_COUNT][FADER_COUNT] = {}; // what the last move changed,
@@ -731,9 +732,31 @@ public:
         return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
     }
 
+    // The rightmost master fader of all units controls the master volume. Extenders have
+    // none, and a script decides what its units do.
+    static const CSurf_MCULive* FindMasterUnit()
+    {
+        const CSurf_MCULive* rightmost = nullptr;
+        for (const CSurf_MCULive* mcu : g_mcu_list)
+            if (!mcu->m_is_mcuex && mcu->m_is_default)
+                rightmost = mcu;
+        return rightmost;
+    }
+
+    // A fader that is touched keeps what it controls, so that the volume can't jump.
+    void UpdateMasterFader()
+    {
+        bool hasVolume = FindMasterUnit() == this;
+        if (!m_is_default || hasVolume == m_has_master_volume || IsFaderTouched(MASTER_FADER, m_now))
+            return;
+        m_has_master_volume = hasVolume;
+        m_pan_lastpos[MASTER_FADER] = -1;
+        g_is_refresh_needed = g_is_refresh_needed || hasVolume;
+    }
+
     bool IsOnMasterFader(MediaTrack* track) const
     {
-        if (MASTER_FADER >= m_size)
+        if (MASTER_FADER >= m_size || !m_has_master_volume)
             return false;
         return g_output_track ? track == g_output_track : CSurf_TrackToID(track, true) == 0;
     }
@@ -760,7 +783,7 @@ public:
     }
 
     // The one place that decides what a fader or V-Pot controls. The master fader is
-    // always a track.
+    // always a track, or nothing.
     Target GetTarget(int control, int strip, EffectPlace effect) const
     {
         bool isMaster = strip == MASTER_FADER;
@@ -769,6 +792,8 @@ public:
 
         bool isPan = (control == CONTROL_FADER) == IsFlipped();
         Target target = {};
+        if (isMaster && !m_has_master_volume)
+            return target;
         target.track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
         if (!target.track)
             return target;
@@ -1825,6 +1850,8 @@ public:
         g_split_point_idx = (int)g_mcu_list.size() - 1;
 
         MCUReset();
+        for (CSurf_MCULive* mcu : g_mcu_list)
+            mcu->UpdateMasterFader();
 
         if (m_midiin)
             m_midiin->start();
@@ -1939,6 +1966,7 @@ public:
         m_now = time_precise();
 
         ValidateOutputTrack();
+        UpdateMasterFader();
 
         if (m_midiin)
             ReadInput();
@@ -2193,6 +2221,13 @@ public:
             && m_moved_types[control][strip] == (isPan ? TARGET_PAN : TARGET_VOLUME);
     }
 
+    // The value can differ from the position, as a switch is only on or off, so the
+    // motor waits until the fader has been still for a moment.
+    bool IsFaderStill(int fader) const
+    {
+        return !m_fader_touchstate[fader] && m_now - m_fader_lasttouch[fader] >= FADER_REPOS_SECONDS;
+    }
+
     // Whether the unit tells when a finger is on the fader
     bool HasTouchState(int fader) const
     {
@@ -2405,6 +2440,8 @@ void CSurf_MCULive::RunOutput()
         return;
     if (!m_is_mcuex)
         RunTimeDisplay();
+    if (!m_is_mcuex && !m_has_master_volume && IsFaderStill(MASTER_FADER))
+        MoveMotor(MASTER_FADER, 0); // down, as unused faders are in plug-in mode
     if (m_mode == MODE_PLUGIN)
         RunPluginStrips(effect);
     else
@@ -2419,9 +2456,7 @@ void CSurf_MCULive::RunPluginStrips(EffectPlace effect)
     int unusedPos = m_equalizer.bandCount > 0 ? normalizedToInt14(0.5) : 0; // 0 dB for a band, or down
     for (int i = 0; i < STRIP_COUNT; i++)
     {
-        // The value can differ from the position, as a switch is only on or off, so
-        // the motor waits until the fader has been still for a moment.
-        if (!m_fader_touchstate[i] && m_now - m_fader_lasttouch[i] >= FADER_REPOS_SECONDS)
+        if (IsFaderStill(i))
         {
             Target target = GetTarget(CONTROL_FADER, i, effect);
             int pos = GetTargetPos(&target);

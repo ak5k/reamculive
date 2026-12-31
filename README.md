@@ -17,6 +17,7 @@
     * To get discrete solo/monitoring bus.
   * 'Console split' modes for sends and effects
     * With multiple MCUs, the last one changes its mode and the others stay on the tracks.
+  * With multiple MCUs, only the rightmost [master fader](#master-fader) controls the master volume.
   * Rec arm buttons as fixed bank/page/layer shortcuts.
   * Assignable buttons via ReaScript API.
   * Sends as 'Sends on faders' to selected target track.
@@ -52,6 +53,22 @@ Pushing a V-Pot does nothing, except in plug-in mode. All other buttons are pass
 
 To assign an action to a button with a function, such as Play, a script can pass it to the action list with `MCULive_SetButtonPassthrough`, or give it a command with `MCULive_Map`.
 
+### Master fader
+
+The master fader controls the master volume, or the pan while flip is on. If there is a track with 'mcu' and 'live' in its name, it controls that track instead.
+
+With several units, only the rightmost master fader does this, in every mode. The master faders of the other units do nothing: they are down, and moving them changes nothing in REAPER. A script can still read and move them.
+
+```text
+one unit       [master volume]
+two units      [nothing] [master volume]
+three units    [nothing] [nothing] [master volume]
+```
+
+* The rightmost unit is the one with the highest surface offset in its settings. When two have the same, it is the one that is later in REAPER's list.
+* Extenders have no master fader, so they don't count.
+* A unit whose default functions a script has turned off doesn't count either. Add a MIDI keyboard as "MCU Live Extender", so that it never takes the master volume from a unit.
+
 ### Plug-in mode
 
 The unit controls one effect. It starts with the first one on the selected track, or with the one that is [open in REAPER](#following-the-focused-effect), and shows the effect that you click there. Select the master track in REAPER, or click one of its effects.
@@ -59,7 +76,7 @@ The unit controls one effect. It starts with the first one on the selected track
 | Control | Function in plug-in mode |
 | --- | --- |
 | Faders and V-Pots 1 to 8 | The same eight parameters, unless you have [mapped](#mapping-parameters) others; V-Pots move them in small steps |
-| Master fader | Master volume |
+| Master fader | [Master volume](#master-fader) |
 | Select, or push a V-Pot | Choose one of the first eight effects; the light shows the current one |
 | Mute | Turn the effect on or off; the light shows that it is off |
 | Rec arm 1 to 8 | Go to parameter page 1 to 8 |
@@ -189,7 +206,7 @@ In MC mode, push the small encoders on the right for Track, Send and Plug-in, an
 
 To control effects from a MIDI keyboard:
 
-1. In Preferences > Control/OSC/web, add "MCU Live" and choose the keyboard as its MIDI input.
+1. In Preferences > Control/OSC/web, add "MCU Live Extender" and choose the keyboard as its MIDI input.
 2. In the action list, choose New action > Load ReaScript, and load `example.lua` and `fx_midi_keyboard.lua`.
 3. Run `example.lua`, turn a knob and hit a pad. The console shows their numbers.
 4. Terminate `example.lua`, and write the numbers in the tables at the top of `fx_midi_keyboard.lua`.

@@ -97,18 +97,26 @@ protected:
     ScriptApi api = {};
     std::vector<IReaperControlSurface*> units;
 
+    void AddUnit(const reaper_csurf_reg_t* type, const std::string& config)
+    {
+        int errors = 0;
+        units.push_back(type->create(type->type_string, config.c_str(), &errors));
+        EXPECT_EQ(0, errors);
+        fakeReaper.surfaces = units;
+    }
+
+    // The first unit has a master fader, and the others are extenders.
     void Start(std::vector<std::string> configs, int trackCount = 64)
     {
         ResetFakeReaper(trackCount);
         api = ImportApi();
         for (const std::string& config : configs)
-        {
-            const reaper_csurf_reg_t* type = units.empty() ? &ReaMCULive::csurf_mcu_reg : &ReaMCULive::csurf_mcuex_reg;
-            int errors = 0;
-            units.push_back(type->create(type->type_string, config.c_str(), &errors));
-            EXPECT_EQ(0, errors);
-        }
-        fakeReaper.surfaces = units;
+            AddUnit(units.empty() ? &ReaMCULive::csurf_mcu_reg : &ReaMCULive::csurf_mcuex_reg, config);
+        ShowTracks();
+    }
+
+    void ShowTracks()
+    {
         TrackList_UpdateAllExternalSurfaces();
         Run();
         for (int i = 0; i < (int)units.size(); i++)
@@ -996,12 +1004,269 @@ TEST_F(Surface, OneUnitLooksForTheOutputTrack)
     fakeReaper.calls = {};
     TrackList_UpdateAllExternalSurfaces();
     EXPECT_EQ(11, fakeReaper.calls.trackGuid) << "up to the output track, once";
-    for (int unit = 0; unit < 2; unit++)
+    Fader(0, 8, 0);
+    EXPECT_EQ(1., Track(10)->volume) << "an extender has no master fader";
+    Fader(1, 8, 0);
+    EXPECT_NEAR(0.001, Track(10)->volume, 1e-6);
+}
+
+// Which master fader controls the master volume
+
+class MasterFaders : public Surface
+{
+protected:
+    // From left to right: M is a unit with a master fader, and X is an extender.
+    void StartRow(const std::string& row, int flags = 0)
     {
-        Track(10)->volume = 1.;
-        Fader(unit, 8, 0);
-        EXPECT_NEAR(0.001, Track(10)->volume, 1e-6);
+        ResetFakeReaper(64);
+        api = ImportApi();
+        for (char type : row)
+            AddToRow(type, flags);
+        ShowTracks();
     }
+
+    void AddToRow(char type, int flags = 0)
+    {
+        int unit = (int)units.size();
+        std::string device = std::to_string(unit);
+        AddUnit(
+            type == 'M' ? &ReaMCULive::csurf_mcu_reg : &ReaMCULive::csurf_mcuex_reg,
+            std::to_string(8 * unit) + " 9 " + device + " " + device + " " + std::to_string(flags)
+        );
+    }
+
+    void RemoveLast()
+    {
+        delete units.back();
+        units.pop_back();
+        fakeReaper.surfaces = units;
+    }
+
+    void Wait(double seconds)
+    {
+        for (; seconds > 0; seconds -= 0.1)
+        {
+            fakeReaper.now += 0.1;
+            Run();
+        }
+    }
+
+    // Whether moving the master fader of the unit changes the track, and nothing else
+    bool Controls(int unit, FakeTrack* track)
+    {
+        track->volume = fakeReaper.master.volume = 1.;
+        track->pan = fakeReaper.master.pan = 0.;
+        Fader(unit, 8, 1000);
+        Fader(unit, 8, 4000);
+        bool isChanged = track->volume != 1. || track->pan != 0.;
+        bool isMasterChanged = fakeReaper.master.volume != 1. || fakeReaper.master.pan != 0.;
+        EXPECT_EQ(track == &fakeReaper.master && isChanged, isMasterChanged);
+        return isChanged;
+    }
+};
+
+struct UnitRow
+{
+    const char* types;
+    int master; // the unit whose master fader controls the volume
+};
+
+class MasterFaderRows
+    : public MasterFaders
+    , public ::testing::WithParamInterface<UnitRow>
+{
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    MasterFaders,
+    MasterFaderRows,
+    ::testing::Values(
+        UnitRow{"M", 0},
+        UnitRow{"MM", 1},
+        UnitRow{"MMM", 2},
+        UnitRow{"MXM", 2},
+        UnitRow{"MMX", 1},
+        UnitRow{"MX", 0},
+        UnitRow{"XM", 1}
+    ),
+    [](const ::testing::TestParamInfo<UnitRow>& row) { return std::string(row.param.types); }
+);
+
+TEST_P(MasterFaderRows, OnlyTheRightmostControlsTheVolumeInEveryMode)
+{
+    StartRow(GetParam().types);
+    const int buttons[] = {0x28, 0x32, 0x29, 0x2b}; // tracks, flip, and with it sends and plug-in mode
+    for (int button : buttons)
+    {
+        Button((int)units.size() - 1, button);
+        for (int unit = 0; unit < (int)units.size(); unit++)
+            EXPECT_EQ(unit == GetParam().master, Controls(unit, &fakeReaper.master))
+                << "unit "
+                << unit
+                << " after button "
+                << button;
+    }
+}
+
+TEST_P(MasterFaderRows, TheOthersAreDownAndExtendersGetNothing)
+{
+    const UnitRow row = GetParam();
+    StartRow(row.types);
+    api.reset(-1);
+    Wait(1.);
+    for (int unit = 0; unit < (int)units.size(); unit++)
+    {
+        int expected = row.types[unit] == 'X' ? -1 : unit == row.master ? UNITY : 0;
+        EXPECT_EQ(expected, LastFader(TakeOutput(unit), 8)) << "unit " << unit;
+    }
+    fakeReaper.master.volume = 0.5;
+    TrackList_UpdateAllExternalSurfaces();
+    Wait(1.);
+    for (int unit = 0; unit < (int)units.size(); unit++)
+        EXPECT_EQ(unit == row.master, LastFader(TakeOutput(unit), 8) > 0) << "unit " << unit;
+}
+
+TEST_F(MasterFaders, OnlyTheRightmostControlsTheOutputTrack)
+{
+    StartRow("MMM");
+    Track(40)->name = "mcu live";
+    TrackList_UpdateAllExternalSurfaces();
+    for (int unit = 0; unit < 3; unit++)
+        EXPECT_EQ(unit == 2, Controls(unit, Track(40))) << unit;
+}
+
+TEST_F(MasterFaders, TheRightmostHasTheHighestOffset)
+{
+    ResetFakeReaper(64);
+    api = ImportApi();
+    AddUnit(&ReaMCULive::csurf_mcu_reg, "8 9 1 1 0");
+    AddUnit(&ReaMCULive::csurf_mcu_reg, "16 9 2 2 0");
+    AddUnit(&ReaMCULive::csurf_mcu_reg, "0 9 0 0 0");
+    ShowTracks();
+    for (int unit = 0; unit < 3; unit++)
+        EXPECT_EQ(unit == 2, Controls(unit, &fakeReaper.master)) << unit;
+}
+
+TEST_F(MasterFaders, AnUnusedOneGoesBackDownAfterAMove)
+{
+    StartRow("MM");
+    Wait(1.);
+    Button(0, 0x70, PRESS);
+    Fader(0, 8, 9000);
+    TakeOutput(0);
+    Wait(4.);
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 8)) << "not against the hand";
+    Button(0, 0x70, RELEASE);
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
+}
+
+TEST_F(MasterFaders, AnUnusedOneTouchesNoTrack)
+{
+    StartRow("MMX");
+    MediaTrack* master = GetMasterTrack(nullptr);
+    for (int unit = 0; unit < 3; unit++)
+    {
+        Button(unit, 0x70, PRESS);
+        Fader(unit, 8, 9000);
+        EXPECT_EQ(unit == 1, units[unit]->GetTouchState(master, 0)) << unit;
+        Button(unit, 0x32); // flip
+        EXPECT_FALSE(units[unit]->GetTouchState(master, 0)) << unit;
+        EXPECT_EQ(unit == 1, units[unit]->GetTouchState(master, 1)) << unit;
+        Button(unit, 0x70, RELEASE);
+    }
+}
+
+TEST_F(MasterFaders, WithoutMotorsNothingMovesAnUnusedOne)
+{
+    StartRow("MM", 8);
+    api.reset(-1);
+    Wait(1.);
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 8));
+    EXPECT_FALSE(Controls(0, &fakeReaper.master));
+    Fader(0, 8, 16383); // past the volume
+    EXPECT_EQ(1., fakeReaper.master.volume);
+    EXPECT_EQ("", GetFaderText(0, 8)) << "no mark either";
+}
+
+TEST_F(MasterFaders, ScriptsReadAndMoveAnUnusedOne)
+{
+    StartRow("MM");
+    Wait(1.);
+    Fader(0, 8, 9000);
+    EXPECT_EQ(9000., api.getFaderValue(0, 8, 0));
+    Wait(1.);
+    TakeOutput(0);
+    EXPECT_EQ(16383, api.setFaderValue(0, 8, 1., 0));
+    Wait(1.);
+    EXPECT_EQ(16383, LastFader(TakeOutput(0), 8)) << "and it stays there";
+}
+
+TEST_F(MasterFaders, ItMovesWhenUnitsAreAddedAndRemoved)
+{
+    StartRow("M");
+    AddToRow('M');
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
+    EXPECT_FALSE(Controls(0, &fakeReaper.master));
+    EXPECT_TRUE(Controls(1, &fakeReaper.master));
+
+    fakeReaper.master.volume = 1.;
+    Wait(1.);
+    TakeOutput(0);
+    RemoveLast();
+    Wait(1.);
+    EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
+    EXPECT_TRUE(Controls(0, &fakeReaper.master));
+}
+
+TEST_F(MasterFaders, AHeldFaderKeepsWhatItControls)
+{
+    StartRow("MM");
+    Button(0, 0x70, PRESS);
+    RemoveLast();
+    Fader(0, 8, 3000);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+    TakeOutput(0);
+    Button(0, 0x70, RELEASE);
+    Wait(1.);
+    EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
+
+    Button(0, 0x70, PRESS);
+    AddToRow('M');
+    Fader(0, 8, 0);
+    EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
+    Button(0, 0x70, RELEASE);
+    Run();
+    fakeReaper.master.volume = 1.;
+    Fader(0, 8, 9000);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+}
+
+TEST_F(MasterFaders, AFlippedOneShowsThePanWhenItTakesOver)
+{
+    StartRow("MM");
+    Button(0, 0x32);
+    Wait(1.);
+    TakeOutput(0);
+    RemoveLast();
+    Wait(1.);
+    EXPECT_EQ(8192, LastFader(TakeOutput(0), 8));
+}
+
+// Such as a MIDI keyboard that a script uses
+TEST_F(MasterFaders, AUnitOfAScriptDoesNotCount)
+{
+    StartRow("MM");
+    api.setDefault(1, false);
+    Wait(1.);
+    EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
+    EXPECT_TRUE(Controls(0, &fakeReaper.master));
+    EXPECT_FALSE(Controls(1, &fakeReaper.master));
+    api.setDefault(1, true);
+    Wait(1.);
+    EXPECT_FALSE(Controls(0, &fakeReaper.master));
+    EXPECT_TRUE(Controls(1, &fakeReaper.master));
 }
 
 // Motors

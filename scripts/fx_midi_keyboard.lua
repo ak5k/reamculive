@@ -1,7 +1,7 @@
 -- Controls the first effects of the selected track from a MIDI keyboard: knobs
 -- change parameters, and pads or keys turn effects on and off.
 --
--- 1. Add an "MCU Live" device in Preferences > Control/OSC/web, with the
+-- 1. Add an "MCU Live Extender" device in Preferences > Control/OSC/web, with the
 --    keyboard as its MIDI input.
 -- 2. Run example.lua, and turn a knob or hit a pad to see its number:
 --      message 0xb0 0x4a 0x40    is knob 0x4a, now at 0x40

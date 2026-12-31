@@ -21,6 +21,22 @@ Not goals: play, stop and record on the unit, mixing while in Plug-in mode, and 
 
 Pan `0x2a` and Instrument `0x2d` stay free for scripts.
 
+## Master fader (done)
+
+With several units, only the rightmost master fader controls the master volume or the "mcu live" track, in every mode. Until now, the master faders of all units did.
+
+```text
+one master fader        [master volume]
+two master faders       [nothing] [master volume]
+three master faders     [nothing] [nothing] [master volume]
+```
+
+- A fixed master fader is a safety feature in live use: it is there to shut everything off when something goes wrong. The rightmost one is where a single unit has it, too.
+- A master fader that does nothing is down, as unused faders are in plug-in mode, and a move changes nothing in REAPER. REAPER hears no touch of a track from it, so it writes no automation. Scripts can still read and move it.
+- Extenders have no master fader. They don't count, and are sent nothing for one.
+- A unit whose default functions a script has turned off doesn't count, as the script decides what its faders do.
+- The rightmost unit is the last one by surface offset. It can change when units are added or removed. A fader that is touched keeps what it controls until it is released, so that the volume can't jump.
+
 ## Controllers
 
 What common low-cost units send in their Mackie mode. "Shift" means that it takes two buttons.
