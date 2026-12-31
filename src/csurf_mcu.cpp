@@ -946,9 +946,10 @@ public:
     }
 
     // Until it is released, nobody knows what the user wants with a fader that a script
-    // has used.
+    // has used. A reset can have hidden that it is held.
     void TakeMasterFaderBack()
     {
+        m_master_change_time = m_now;
         if (IsFaderHeld(MASTER_FADER, m_now))
             SetMasterControl(MASTER_NOTHING, {});
         UpdateMasterFader();
@@ -1172,12 +1173,12 @@ public:
         }
     }
 
+    // A hand can be on a fader meanwhile. Whether the unit tells so, and when the fader
+    // moved last, is therefore kept.
     void MCUReset()
     {
         memset(m_mackie_lasttime, 0, sizeof(m_mackie_lasttime));
         memset(m_fader_touchstate, 0, sizeof(m_fader_touchstate));
-        memset(m_fader_has_sensor, 0, sizeof(m_fader_has_sensor));
-        memset(m_fader_lasttouch, 0, sizeof(m_fader_lasttouch));
         memset(m_known_pos, 0xff, sizeof(m_known_pos));
         memset(m_pan_lasttouch, 0, sizeof(m_pan_lasttouch));
         m_mackie_modifiers = 0;

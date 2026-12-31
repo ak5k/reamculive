@@ -6180,6 +6180,47 @@ TEST_F(LastTouched, MovesAfterTheReleaseDoNotChangeWhatComesNext)
         }
 }
 
+// A reset makes the unit forget its touches, but the hand can still be on the fader.
+TEST_F(LastTouched, AResetWhileTheFaderIsHeldDoesNotChangeTheVolume)
+{
+    for (int hasSensor = 0; hasSensor < 2; hasSensor++)
+    {
+        SCOPED_TRACE(hasSensor);
+        StartTouched("M");
+        Touch(0, 0, 2);
+        if (hasSensor)
+            Button(0, TOUCH, PRESS);
+        Fader(0, 8, 3000);
+        Button(0, 0x19); // another effect
+        api.reset(0);
+        Wait(0.5);
+        Fader(0, 8, 3500);
+        EXPECT_EQ(1., fakeReaper.master.volume);
+        if (hasSensor)
+            Button(0, TOUCH, RELEASE);
+        Wait(4.);
+        EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
+        ExpectVolume();
+        TearDown();
+    }
+}
+
+TEST_F(LastTouched, AResetByAScriptThatEndsDoesNotChangeTheVolume)
+{
+    StartTouched("M");
+    api.setDefault(0, false);
+    Button(0, TOUCH, PRESS);
+    Fader(0, 8, 3000);
+    api.reset(0);
+    api.setDefault(0, true);
+    Wait(1.);
+    Fader(0, 8, 3500);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+    Button(0, TOUCH, RELEASE);
+    Wait(1.);
+    ExpectVolume();
+}
+
 TEST_F(LastTouched, WithoutASensorMovesCountOnceTheMotorHadTime)
 {
     StartTouched("M");
