@@ -2124,6 +2124,8 @@ public:
             g_split_bank_offset = 0;
         }
 
+        if (m_midiout)
+            m_midiout->BeginClosing();
         if (m_midiout && AreMotorsOn())
         {
             const unsigned char data[] = {0x08, 0x00}; // reset MCU to stock!
@@ -2183,6 +2185,7 @@ public:
     {
         if (m_midi_in_dev >= 0 && !m_midiin)
             m_midiin = CreateMIDIInput(m_midi_in_dev);
+        ThreadedMidiOutput::CloseLeftOpen(); // which can be this port
         if (m_midi_out_dev >= 0 && !m_midiout)
             m_midiout = ThreadedMidiOutput::Create(CreateMIDIOutput(m_midi_out_dev, false, NULL));
         return (m_midi_in_dev < 0 || m_midiin) && (m_midi_out_dev < 0 || m_midiout);
@@ -2192,7 +2195,7 @@ public:
     {
         if (m_midiin || m_midiout)
             g_ports_closed_time = time_precise();
-        m_midiout.reset();
+        ThreadedMidiOutput::Close(std::move(m_midiout));
         if (m_midiin)
             m_midiin->Destroy();
         m_midiin = nullptr;

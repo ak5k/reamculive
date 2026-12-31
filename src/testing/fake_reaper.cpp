@@ -160,6 +160,13 @@ static midi_Output* FakeCreateMIDIOutput(int device, bool, int*)
 {
     if (IsPortBusy())
         return nullptr;
+    FakeWire* wire = fakeReaper.wires[device].get();
+    if (wire)
+    {
+        std::lock_guard<std::mutex> lock(wire->mutex);
+        if (!wire->isClosed) // only one program can have a port open, and only once
+            return nullptr;
+    }
     FakeOutput* output = new FakeOutput();
     fakeReaper.wires[device].reset(new FakeWire());
     output->wire = fakeReaper.wires[device].get();

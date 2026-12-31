@@ -3,7 +3,7 @@
 #include <atomic>
 
 // Has to be a power of two. Holds several refreshes of a whole unit. It is not
-// larger, as REAPER waits until everything is sent when it quits.
+// larger, as a unit that is behind shows everything later by what is queued.
 #define MIDI_QUEUE_SIZE 8192
 
 // Lock-free queue of MIDI messages from one thread to one other thread.

@@ -1548,6 +1548,43 @@ TEST_F(Surface, ClosingWithoutMotorsTurnsTheLightsOffWithoutAReset)
         }
 }
 
+TEST_F(Surface, ClosingResetsAUnitThatIsFarBehind)
+{
+    StartOneUnit();
+    SetFakeWireStuck(0, true);
+    for (int i = 0; i < 1000; i++) // more than the queue holds
+        api.setDisplay(0, 0, i % 2 ? "Hello" : "Bye", 7);
+    SetFakeWireStuck(0, false);
+    delete units[0];
+    units.clear();
+
+    std::vector<Bytes> messages = fakeReaper.wires[0]->messages;
+    ASSERT_FALSE(messages.empty());
+    EXPECT_EQ((Bytes{0xf0, 0x00, 0x00, 0x66, 0x14, 0x08, 0x00, 0xf7}), messages.back());
+    EXPECT_LT(messages.size(), 200u) << "it doesn't send the old text first";
+}
+
+TEST_F(Surface, ClosingDoesNotWaitForADriverThatHangs)
+{
+    StartOneUnit();
+    SetFakeWireStuck(0, true);
+    api.setDisplay(0, 0, "Hello", 7);
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    delete units[0];
+    std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_LT(elapsed.count(), 5.);
+    EXPECT_FALSE(fakeReaper.wires[0]->isClosed) << "the driver still uses it";
+
+    // The port is free again after the driver has returned.
+    SetFakeWireStuck(0, false);
+    int errors = 0;
+    units[0] = ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", &errors);
+    fakeReaper.surfaces = units;
+    EXPECT_EQ(0, errors);
+    Run();
+    EXPECT_FALSE(TakeOutput(0).empty());
+}
+
 // REAPER closes the surface and creates it again at once when a setting changes.
 TEST_F(Surface, ANewSettingWaitsUntilThePortsAreFree)
 {

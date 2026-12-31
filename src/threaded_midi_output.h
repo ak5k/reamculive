@@ -4,6 +4,7 @@
 #include "wake_signal.h"
 
 #include <atomic>
+#include <future>
 #include <memory>
 #include <thread>
 
@@ -22,7 +23,18 @@ public:
     // thread can't be set up.
     static std::unique_ptr<ThreadedMidiOutput> Create(midi_Output* output);
 
-    // Sends what is still queued, then closes the output.
+    // Drops what is still queued, so that only what is sent from now on goes out
+    // before the output closes. There is always room for a reset of the unit.
+    void BeginClosing();
+
+    // Sends the messages since BeginClosing(), then closes the output. Gives up on a
+    // driver that hangs, and leaves the output open.
+    static void Close(std::unique_ptr<ThreadedMidiOutput> closing);
+
+    // Closes the outputs that Close() left open, if their driver has returned since.
+    static void CloseLeftOpen();
+
+    // Waits for the thread, without a limit.
     ~ThreadedMidiOutput();
 
     // Both return false when the message is dropped, because it is longer than
@@ -38,10 +50,16 @@ public:
 private:
     ThreadedMidiOutput() = default;
     void SendQueued();
+    void FinishSending();
+    bool WaitUntilFinished(int timeoutMs);
 
     midi_Output* output = nullptr;
     MidiQueue queue = {};
+    MidiQueue closingQueue = {}; // since BeginClosing()
     WakeSignal wake = {};
     std::atomic<bool> isClosing{false};
+    std::atomic<bool> isLastRound{false};
+    std::promise<void> finished; // set by the thread when it has sent everything
+    std::future<void> isFinished = finished.get_future();
     std::thread sender;
 };

@@ -6,10 +6,20 @@
 
 #include <chrono>
 #include <string.h>
+#include <vector>
 
 #include <reaper_plugin.h>
 
 #define SYSEX_GAP_MS 5
+
+// A reset takes a few milliseconds, and turning off all lights about 0.2 seconds on
+// a slow MIDI cable.
+#define CLOSE_TIMEOUT_MS 500
+
+// The outputs whose driver hangs. Never destroyed, as that would wait for the
+// driver when REAPER quits.
+static std::vector<std::unique_ptr<ThreadedMidiOutput>>* leftOpen =
+    new std::vector<std::unique_ptr<ThreadedMidiOutput>>();
 
 std::unique_ptr<ThreadedMidiOutput> ThreadedMidiOutput::Create(midi_Output* output)
 {
@@ -28,12 +38,44 @@ ThreadedMidiOutput::~ThreadedMidiOutput()
 {
     if (sender.joinable())
     {
-        isClosing = true;
-        PostWakeSignal(&wake);
+        FinishSending();
         sender.join();
         DestroyWakeSignal(&wake);
     }
     output->Destroy();
+}
+
+void ThreadedMidiOutput::BeginClosing()
+{
+    isClosing = true;
+}
+
+void ThreadedMidiOutput::FinishSending()
+{
+    isClosing = true;
+    isLastRound = true;
+    PostWakeSignal(&wake);
+}
+
+void ThreadedMidiOutput::Close(std::unique_ptr<ThreadedMidiOutput> closing)
+{
+    if (!closing)
+        return;
+    closing->FinishSending();
+    if (!closing->WaitUntilFinished(CLOSE_TIMEOUT_MS))
+        leftOpen->push_back(std::move(closing));
+}
+
+void ThreadedMidiOutput::CloseLeftOpen()
+{
+    for (int i = (int)leftOpen->size() - 1; i >= 0; i--)
+        if ((*leftOpen)[i]->WaitUntilFinished(0))
+            leftOpen->erase(leftOpen->begin() + i);
+}
+
+bool ThreadedMidiOutput::WaitUntilFinished(int timeoutMs)
+{
+    return isFinished.wait_for(std::chrono::milliseconds(timeoutMs)) == std::future_status::ready;
 }
 
 bool ThreadedMidiOutput::Send(int status, int data1, int data2)
@@ -44,7 +86,7 @@ bool ThreadedMidiOutput::Send(int status, int data1, int data2)
 
 bool ThreadedMidiOutput::SendBytes(const unsigned char* message, int size)
 {
-    if (!PushMidi(&queue, message, size))
+    if (!PushMidi(isClosing ? &closingQueue : &queue, message, size))
         return false;
     PostWakeSignal(&wake);
     return true;
@@ -72,11 +114,11 @@ void ThreadedMidiOutput::SendQueued()
     while (true)
     {
         WaitWakeSignal(&wake);
-        // Read before the queue is emptied: nothing is queued after closing starts.
-        bool isLastRound = isClosing;
+        // Read before the queue is emptied: nothing is queued after the last round starts.
+        bool isLast = isLastRound;
 
         int size = 0;
-        while ((size = PopMidi(&queue, message)) > 0)
+        while ((size = PopMidi(isClosing ? &closingQueue : &queue, message)) > 0)
         {
             bool isSysex = message[0] == 0xf0;
             if (isSysex || wasSysex)
@@ -91,7 +133,10 @@ void ThreadedMidiOutput::SendQueued()
             wasSysex = isSysex;
         }
 
-        if (isLastRound)
+        if (isLast)
+        {
+            finished.set_value();
             return;
+        }
     }
 }
