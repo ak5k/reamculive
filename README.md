@@ -36,7 +36,7 @@
 | --- | --- |
 | Rec arm 1 to 8 | Go to page 1 to 8; the pages continue on the next unit |
 | Solo | Toggle solo; double press solos only this track |
-| Mute | Toggle mute, or the send to the selected track in sends mode |
+| Mute | Toggle mute. In sends mode, turn the send to the selected track on or off; without a send, create one that is on |
 | Select | Select only this track; double press clears the selection |
 | Track | Faders control the tracks |
 | Send, Rewind | Faders control the sends to the selected track; press again for the tracks |
