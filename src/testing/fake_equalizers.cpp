@@ -23,11 +23,15 @@ static void AddParameter(
     effect->parameters.push_back(parameter);
 }
 
-static void AddReaperParameters(FakeEffect* effect)
+void AddReaperParameters(FakeEffect* effect)
 {
-    AddParameter(effect, "Bypass", 0.);
-    AddParameter(effect, "Wet", 1.);
-    AddParameter(effect, "Delta", 0.);
+    const char* names[] = {"Bypass", "Wet", "Delta"};
+    const char* idents[] = {":bypass", ":wet", ":delta"};
+    for (int i = 0; i < 3; i++)
+    {
+        AddParameter(effect, names[i], i == 1 ? 1. : 0.);
+        effect->parameters.back().ident = idents[i];
+    }
 }
 
 FakeEffect MakeReaEq()

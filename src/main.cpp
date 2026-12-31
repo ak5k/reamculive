@@ -158,6 +158,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
     const ApiImport optionalImports[] = {
         OPTIONAL_API(GetFocusedFX2),         // for versions before REAPER 7
         OPTIONAL_API(GetTouchedOrFocusedFX), // since REAPER 7
+        OPTIONAL_API(TrackFX_GetParamFromIdent),
     };
     for (const ApiImport& import : optionalImports)
         *import.pointer = getFunction(import.name);

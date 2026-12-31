@@ -25,6 +25,7 @@ struct FakeSend
 struct FakeParameter
 {
     std::string name;
+    std::string ident; // such as ":bypass", or empty
     double value = 0.; // in the units of the plug-in
     double minimum = 0.;
     double maximum = 1.;
@@ -82,6 +83,17 @@ struct FakeFocus
     bool isFocused = false; // false when, for example, the arrange view has the focus now
 };
 
+// REAPER's last-touched parameter. A change through the API counts too, but not
+// automation, undo or a change by the effect that it doesn't report.
+struct FakeTouch
+{
+    MediaTrack* track = nullptr;
+    GUID guid = {};
+    int item = -1;     // as in FakeFocus
+    int special = 0;   // as in FakeFocus
+    int parameter = 0; // counts from 0
+};
+
 // What a surface sent to one MIDI output. Its thread writes, the test reads.
 struct FakeWire
 {
@@ -99,6 +111,7 @@ struct FakeCalls
     int effectGuid;
     int effectIdentifier;
     int focusedEffect;
+    int touchedParameter;
     int readState; // of GetExtState
     int writeState;
 };
@@ -129,6 +142,7 @@ struct FakeReaper
     int project = 1;              // the active one, which has the tracks; other projects have none
     int windowCount = 0;          // effect windows opened so far
     FakeFocus focus;
+    FakeTouch touch;                          // in the project with the tracks
     bool hasChainSelection = true;            // the setting chain_sel, since REAPER 7.06
     std::vector<FakeEffect> installedEffects; // with the defaults of the user
     std::vector<FakeEffect> factoryEffects;   // where the factory preset is different
@@ -154,6 +168,7 @@ void RestartFakeReaper();
 void ClickFakeEffect(int track, int effect);        // in its own window, which opens when it is closed
 void ClickFakeEffectInChain(int track, int effect); // in the chain window
 void ClickFakeArrangeView();
+void TouchFakeParameter(int track, int effect, int parameter);
 
 void SetFakeWireStuck(int device, bool isStuck);
 

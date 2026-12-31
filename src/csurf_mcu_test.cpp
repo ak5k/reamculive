@@ -25,6 +25,7 @@ struct ScriptApi
     int (*getEffectName)(int, char*, int);
     double (*getEncoderValue)(int, int, int);
     int (*getFxMapping)(const char*, int, int);
+    int (*getFaderName)(int, int, char*, int);
     int (*getFaderText)(int, int, char*, int);
     double (*getFaderValue)(int, int, int);
     int (*getMidiMessage)(int, int, int*, int*, int*, int*, char*, int);
@@ -60,6 +61,7 @@ static ScriptApi ImportApi()
     Import(&api.getEffectName, "API_MCULive_GetEffectName");
     Import(&api.getEncoderValue, "API_MCULive_GetEncoderValue");
     Import(&api.getFxMapping, "API_MCULive_GetFXMapping");
+    Import(&api.getFaderName, "API_MCULive_GetFaderName");
     Import(&api.getFaderText, "API_MCULive_GetFaderText");
     Import(&api.getFaderValue, "API_MCULive_GetFaderValue");
     Import(&api.getMidiMessage, "API_MCULive_GetMIDIMessage");
@@ -231,6 +233,14 @@ protected:
     {
         char text[1024] = "";
         int length = api.getFaderText(device, fader, text, sizeof(text));
+        EXPECT_EQ((int)strlen(text), length);
+        return text;
+    }
+
+    std::string GetFaderName(int device, int fader)
+    {
+        char text[1024] = "";
+        int length = api.getFaderName(device, fader, text, sizeof(text));
         EXPECT_EQ((int)strlen(text), length);
         return text;
     }
@@ -5404,4 +5414,754 @@ TEST_F(FocusMode, TheSettingTurnsBothDirectionsOff)
     Click(1, 1);
     Select(1);
     EXPECT_EQ("2: D", GetEffectName(0));
+}
+
+// The last-touched parameter on the master fader
+
+#define LAST_TOUCHED 256 // in the configuration
+#define TOUCH        0x70
+
+class LastTouched : public MasterFaders
+{
+protected:
+    // Track 1 is selected and has the effects A, B and a ReaEQ. Track 2 and the master
+    // track have one effect. All have nine parameters and those of REAPER.
+    void StartTouched(const std::string& row, int flags = LAST_TOUCHED)
+    {
+        StartRow(row, flags);
+        Track(0)->isSelected = true;
+        Track(0)->effects = {MakeWhole(), MakeWhole(), MakeReaEq()};
+        Track(0)->effects[2].guid.Data1 = 701;
+        Track(1)->effects = {MakeWhole()};
+        fakeReaper.master.effects = {MakeWhole()};
+        fakeReaper.installedEffects = {MakeReaEq()};
+        Button((int)units.size() - 1, PLUGIN);
+        Wait(1.);
+        for (int i = 0; i < (int)units.size(); i++)
+            TakeOutput(i);
+    }
+
+    static FakeEffect MakeWhole()
+    {
+        FakeEffect effect = MakeEffect(9);
+        AddReaperParameters(&effect);
+        return effect;
+    }
+
+    // The user touches it in REAPER.
+    void Touch(int track, int effect, int parameter)
+    {
+        TouchFakeParameter(track, effect, parameter);
+        Wait(0.1);
+    }
+
+    void SelectEffect(int effect)
+    {
+        Button((int)units.size() - 1, 0x18 + effect);
+        Wait(0.1);
+    }
+
+    void Encoder(int unit, int encoder, int steps)
+    {
+        Receive(unit, {0xb0, (unsigned char)(0x10 + encoder), (unsigned char)(steps < 0 ? 0x40 - steps : steps)});
+    }
+
+    void MoveMaster(int unit, int value)
+    {
+        Button(unit, TOUCH, PRESS);
+        Fader(unit, 8, value);
+        Button(unit, TOUCH, RELEASE);
+        Wait(0.1);
+    }
+
+    // Several events that arrive together
+    void ReceiveAtOnce(int unit, const std::vector<Bytes>& events)
+    {
+        fakeReaper.pendingInput[unit] = events;
+        fakeReaper.now += 1.;
+        Run();
+    }
+
+    std::string MasterName(int unit = 0)
+    {
+        return GetFaderName(unit, 8);
+    }
+
+    // Whether the master fader changes the volume, and not the parameter
+    void ExpectVolume(int unit = 0)
+    {
+        EXPECT_EQ("", MasterName(unit));
+        fakeReaper.master.volume = 1.;
+        MoveMaster(unit, 0);
+        EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
+        fakeReaper.master.volume = 1.;
+    }
+};
+
+TEST_F(LastTouched, TheMasterFaderControlsTheTouchedParameter)
+{
+    StartTouched("M");
+    ExpectVolume();
+    Touch(0, 0, 2);
+    EXPECT_EQ("P3", MasterName());
+    EXPECT_EQ("0.50", GetFaderText(0, 8));
+    MoveMaster(0, 16383);
+    EXPECT_EQ(1., Value(0, 0, 2));
+    EXPECT_EQ(1., fakeReaper.master.volume);
+
+    TakeOutput(0);
+    Parameter(0, 0, 2)->value = 0.; // changed in REAPER, such as by automation
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
+    TrackList_UpdateAllExternalSurfaces(); // sends the volume
+    Wait(1.);
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 8));
+
+    Touch(0, 0, 8);
+    EXPECT_EQ("P9", MasterName()) << "also from another page";
+    Wait(1.);
+    EXPECT_EQ(8192, LastFader(TakeOutput(0), 8));
+}
+
+TEST_F(LastTouched, IsOffInOldConfigurations)
+{
+    StartTouched("M", 255 & ~8);
+    Touch(0, 0, 2);
+    ExpectVolume();
+    EXPECT_EQ(0, fakeReaper.calls.touchedParameter);
+    EXPECT_STREQ("0 9 0 0 247 400", units[0]->GetConfigString());
+    TearDown();
+    StartTouched("M");
+    EXPECT_STREQ("0 9 0 0 256 400", units[0]->GetConfigString());
+}
+
+struct TouchRow
+{
+    const char* types;
+    int parameter; // the unit whose master fader controls the parameter
+    int master;    // the unit whose master fader controls the volume, or -1
+};
+
+class LastTouchedRows
+    : public LastTouched
+    , public ::testing::WithParamInterface<TouchRow>
+{
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    LastTouched,
+    LastTouchedRows,
+    ::testing::Values(
+        TouchRow{"M", 0, -1},
+        TouchRow{"MM", 0, 1},
+        TouchRow{"MMM", 1, 2},
+        TouchRow{"MXM", 0, 2},
+        TouchRow{"MMX", 0, 1},
+        TouchRow{"MX", 0, -1},
+        TouchRow{"XM", 1, -1}
+    ),
+    [](const ::testing::TestParamInfo<TouchRow>& row) { return std::string(row.param.types); }
+);
+
+TEST_P(LastTouchedRows, OnlyOneMasterFaderControlsTheParameter)
+{
+    const TouchRow row = GetParam();
+    StartTouched(row.types);
+    Touch(0, 0, 2);
+    Wait(1.);
+    for (int isFlipped = 0; isFlipped < 2; isFlipped++)
+    {
+        if (isFlipped)
+            Button(row.parameter, 0x32);
+        for (int unit = 0; unit < (int)units.size(); unit++)
+        {
+            SCOPED_TRACE(unit);
+            EXPECT_EQ(unit == row.parameter ? "P3" : "", MasterName(unit));
+            Parameter(0, 0, 2)->value = 0.5;
+            fakeReaper.master.volume = 1.;
+            fakeReaper.master.pan = 0.;
+            MoveMaster(unit, 1000);
+            EXPECT_EQ(unit == row.parameter, Value(0, 0, 2) < 0.1);
+            EXPECT_EQ(unit == row.master, fakeReaper.master.volume < 0.1);
+            EXPECT_EQ(0., fakeReaper.master.pan);
+        }
+    }
+    TakeOutput(row.parameter);
+    Parameter(0, 0, 2)->value = 1.;
+    Wait(1.);
+    EXPECT_EQ(16383, LastFader(TakeOutput(row.parameter), 8));
+
+    Button((int)units.size() - 1, 0x28); // no unit is in plug-in mode anymore
+    Wait(1.);
+    EXPECT_EQ("", MasterName(row.parameter));
+    if (row.master >= 0)
+        EXPECT_EQ(0, LastFader(TakeOutput(row.parameter), 8)) << "down";
+}
+
+TEST_F(LastTouched, OnlyTheSettingOfItsOwnUnitCounts)
+{
+    ResetFakeReaper(64);
+    api = ImportApi();
+    AddToRow('M');
+    AddToRow('M', LAST_TOUCHED);
+    ShowTracks();
+    Track(0)->isSelected = true;
+    Track(0)->effects = {MakeWhole()};
+    Button(1, PLUGIN);
+    Touch(0, 0, 2);
+    EXPECT_EQ("", MasterName(0));
+    EXPECT_FALSE(Controls(0, &fakeReaper.master));
+    ExpectVolume(1);
+}
+
+TEST_F(LastTouched, TheFaderGoesBackToTheVolume)
+{
+    enum
+    {
+        OTHER_EFFECT,
+        OTHER_TRACK,
+        OFFLINE,
+        REMOVED,
+        TRACK_REMOVED,
+        MODE_ENDS,
+        END_COUNT
+    };
+
+    for (int end = 0; end < END_COUNT; end++)
+    {
+        SCOPED_TRACE(end);
+        StartTouched("M");
+        Parameter(0, 0, 2)->value = 0.;
+        Touch(0, 0, 2);
+        Wait(1.);
+        EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
+        if (end == OTHER_EFFECT)
+            Button(0, 0x19);
+        else if (end == OTHER_TRACK)
+            Button(0, 0x31);
+        else if (end == OFFLINE)
+            Track(0)->effects[0].isOffline = true;
+        else if (end == REMOVED)
+            Track(0)->effects.erase(Track(0)->effects.begin());
+        else if (end == TRACK_REMOVED)
+            fakeReaper.tracks.erase(fakeReaper.tracks.begin());
+        else
+            Button(0, PLUGIN);
+        Wait(1.);
+        EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
+        ExpectVolume();
+        TearDown();
+    }
+}
+
+TEST_F(LastTouched, AFlippedFaderGoesBackToThePan)
+{
+    StartTouched("MX");
+    Button(0, 0x32);
+    Touch(0, 0, 2);
+    Parameter(0, 0, 2)->value = 0.;
+    Wait(1.);
+    EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
+    SelectEffect(1);
+    Wait(1.);
+    EXPECT_EQ(8192, LastFader(TakeOutput(0), 8));
+}
+
+TEST_F(LastTouched, AMotorThatWaitsForTheVolumeStaysThere)
+{
+    StartTouched("M");
+    units[0]->SetSurfaceVolume(GetMasterTrack(nullptr), 0.001);
+    Run();
+    fakeReaper.now += 0.399;
+    Run();
+    TouchFakeParameter(0, 0, 2);
+    fakeReaper.now += 0.002; // the motor would go to the volume now
+    Run();
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 8));
+    Wait(1.);
+    EXPECT_EQ(8192, LastFader(TakeOutput(0), 8));
+}
+
+TEST_F(LastTouched, TheTouchIsRemembered)
+{
+    StartTouched("M");
+    Touch(0, 0, 2);
+    SelectEffect(1);
+    EXPECT_EQ("", MasterName());
+    SelectEffect(0);
+    EXPECT_EQ("P3", MasterName());
+    Track(0)->effects[0].isOffline = true;
+    Wait(0.1);
+    EXPECT_EQ("", MasterName());
+    Track(0)->effects[0].isOffline = false;
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName());
+    std::swap(Track(0)->effects[0], Track(0)->effects[1]);
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName()) << "the effects were moved";
+
+    SelectEffect(0);
+    Touch(0, 0, 4);
+    EXPECT_EQ("P5", MasterName());
+    SelectEffect(1);
+    EXPECT_EQ("", MasterName()) << "only the last one is remembered";
+}
+
+TEST_F(LastTouched, TouchesInOtherEffectsAreIgnored)
+{
+    StartTouched("M");
+    Touch(0, 0, 2);
+    Touch(0, 1, 4);
+    Touch(1, 0, 5);
+    EXPECT_EQ("P3", MasterName());
+    SelectEffect(1);
+    EXPECT_EQ("", MasterName());
+    SelectEffect(0);
+    EXPECT_EQ("P3", MasterName());
+}
+
+TEST_F(LastTouched, ATouchFromBeforeTheEffectIsShownCounts)
+{
+    StartTouched("M");
+    Button(0, PLUGIN);
+    Touch(0, 0, 2);
+    ExpectVolume();
+    Button(0, PLUGIN);
+    EXPECT_EQ("P3", MasterName());
+
+    TouchFakeParameter(1, 0, 4);
+    ClickFakeEffect(1, 0); // a knob of the other effect, which the unit follows
+    Wait(0.1);
+    EXPECT_EQ("P5", MasterName());
+}
+
+TEST_F(LastTouched, EffectsThatCanNotBeShownAreIgnored)
+{
+    StartTouched("M");
+    MediaTrack* track = GetFakeTrack(0);
+    const FakeTouch touches[] = {
+        {track, {},  0,         0, 2}, // the first effect of an item
+        {track, {}, -1, 0x1000000, 2}, // an input effect
+        {track, {}, -1, 0x2000005, 2}  // in a container
+    };
+    for (const FakeTouch& touch : touches)
+    {
+        fakeReaper.touch = touch;
+        Wait(0.1);
+        ExpectVolume();
+    }
+}
+
+TEST_F(LastTouched, EffectsOnTheMasterTrackWork)
+{
+    StartTouched("M");
+    SetOnlyTrackSelected(GetMasterTrack(nullptr));
+    fakeReaper.touch = {GetMasterTrack(nullptr), fakeReaper.master.effects[0].guid, -1, 0, 2};
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName());
+    MoveMaster(0, 0);
+    EXPECT_EQ(0., GetNormalized(fakeReaper.master.effects[0].parameters[2]));
+    EXPECT_EQ(1., fakeReaper.master.volume);
+}
+
+TEST_F(LastTouched, AnotherProjectHasItsOwnTouch)
+{
+    StartTouched("M");
+    Touch(0, 0, 2);
+    Encoder(0, 0, 1); // REAPER's answer is now P1
+    Wait(4.);
+    fakeReaper.project = 2;
+    Wait(0.1);
+    ExpectVolume();
+    fakeReaper.project = 1;
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName());
+
+    fakeReaper.touch.item = 0; // an effect on an item
+    Wait(0.1);
+    Touch(0, 0, 0);
+    EXPECT_EQ("P1", MasterName()) << "now in REAPER";
+}
+
+TEST_F(LastTouched, OlderVersionsKeepTheVolume)
+{
+    StartTouched("M");
+    GetTouchedOrFocusedFX = nullptr;
+    Touch(0, 0, 2);
+    ExpectVolume();
+}
+
+TEST_F(LastTouched, BypassIsIgnored)
+{
+    StartTouched("M");
+    Parameter(0, 0, 9)->name = "Ohitus"; // translated
+    MediaTrack* track = GetFakeTrack(0);
+    TrackFX_SetEnabled(track, 0, false); // clicked in the window
+    Wait(0.1);
+    EXPECT_EQ(9, fakeReaper.touch.parameter);
+    ExpectVolume();
+    Touch(0, 0, 2);
+    TrackFX_SetEnabled(track, 0, true);
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName());
+    TrackFX_SetPresetByIndex(track, 0, -2);
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName());
+    Touch(0, 0, 10);
+    EXPECT_EQ("Wet", MasterName());
+}
+
+TEST_F(LastTouched, WorksWithoutAWayToFindBypass)
+{
+    StartTouched("M");
+    TrackFX_GetParamFromIdent = nullptr;
+    Touch(0, 0, 2);
+    EXPECT_EQ("P3", MasterName());
+}
+
+// REAPER counts all of these as a touch.
+TEST_F(LastTouched, ChangesOnTheUnitsDoNotCount)
+{
+    for (const char* row : {"M", "MM", "MX"})
+    {
+        SCOPED_TRACE(row);
+        StartTouched(row);
+        int last = (int)units.size() - 1; // is in plug-in mode
+        Touch(0, 0, 2);
+        Fader(last, 0, 9000);
+        EXPECT_EQ("P3", MasterName());
+        Encoder(last, 4, 3);
+        EXPECT_EQ("P3", MasterName());
+        Wait(4.); // both are released
+        EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
+        EXPECT_NE(2, fakeReaper.touch.parameter);
+        EXPECT_EQ("P3", MasterName());
+        for (int mute = 0x10; mute < 0x13; mute++)
+        {
+            Button(last, mute);
+            Wait(0.1);
+            EXPECT_EQ("P3", MasterName());
+        }
+        MoveMaster(0, 5000);
+        Wait(4.);
+        EXPECT_EQ("P3", MasterName());
+        Touch(0, 0, 0);
+        EXPECT_EQ("P1", MasterName()) << "touched in REAPER after the unit had moved it";
+        TearDown();
+    }
+}
+
+TEST_F(LastTouched, ChangesOnTheUnitDoNotCountWhenTheEffectIsShownLater)
+{
+    StartTouched("M");
+    Encoder(0, 0, 1);
+    Wait(4.);
+    EXPECT_EQ(0, fakeReaper.touch.parameter);
+    EXPECT_EQ("", MasterName());
+    SelectEffect(1);
+    SelectEffect(0);
+    EXPECT_EQ("", MasterName());
+    Button(0, PLUGIN);
+    Button(0, PLUGIN);
+    EXPECT_EQ("", MasterName());
+
+    Encoder(0, 1, 1); // is released when the unit goes to another effect
+    SelectEffect(1);
+    SelectEffect(0);
+    EXPECT_EQ("", MasterName());
+
+    Encoder(0, 4, 1);
+    Encoder(0, 3, 1);
+    delete units[0]; // as after a change of the settings; releases the parameters in their order
+    units.clear();
+    EXPECT_EQ(4, fakeReaper.touch.parameter);
+    AddToRow('M', LAST_TOUCHED);
+    ShowTracks();
+    Button(0, PLUGIN);
+    Wait(0.1);
+    EXPECT_EQ("", MasterName());
+}
+
+TEST_F(LastTouched, ATouchRightBeforeAChangeOnAUnitCounts)
+{
+    for (const char* row : {"M", "MX", "XM"}) // the units run from left to right
+    {
+        SCOPED_TRACE(row);
+        StartTouched(row);
+        int master = row[0] == 'X' ? 1 : 0;
+        for (int unit = 0; unit < (int)units.size(); unit++)
+        {
+            Touch(0, 0, 2);
+            TouchFakeParameter(0, 0, 4); // since the last Run()
+            if (unit == master)
+                MoveMaster(unit, 9000);
+            else
+                Encoder(unit, 0, 1);
+            Wait(4.);
+            EXPECT_EQ("P5", MasterName(master)) << unit;
+        }
+        TearDown();
+    }
+}
+
+TEST_F(LastTouched, WorksWithAnEq)
+{
+    StartTouched("M");
+    SelectEffect(2);
+    int gain = FindParameter(Track(0)->effects[2], "Gain-Band 2");
+    Touch(0, 2, gain);
+    EXPECT_EQ("Gain-Band 2", MasterName());
+    Encoder(0, 0, 1);  // frequency
+    Encoder(0, 3, 1);  // type
+    Encoder(0, 7, -1); // off
+    Fader(0, 2, 9000); // gain of another band
+    Button(0, 0x05);   // the unused band
+    Encoder(0, 7, 1);  // adds it
+    Wait(4.);
+    EXPECT_EQ(6u, Track(0)->effects[2].bandTypes.size());
+    EXPECT_EQ("Gain-Band 2", MasterName());
+    MoveMaster(0, 0);
+    EXPECT_EQ(0., GetNormalized(Track(0)->effects[2].parameters[gain]));
+    EXPECT_EQ(1., fakeReaper.master.volume);
+}
+
+TEST_F(LastTouched, AnInsertedEqStartsWithTheVolume)
+{
+    StartTouched("M");
+    Touch(0, 0, 2);
+    Track(0)->effects.pop_back();
+    Button(0, 0x2c);
+    Wait(4.);
+    EXPECT_EQ(3u, Track(0)->effects.size());
+    ExpectVolume();
+    SelectEffect(0);
+    EXPECT_EQ("P3", MasterName());
+}
+
+enum
+{
+    END_OTHER_EFFECT,
+    END_OTHER_TOUCH,
+    END_OFFLINE,
+    END_REMOVED,
+    END_MODE,
+    END_COUNT
+};
+
+class LastTouchedHeld
+    : public LastTouched
+    , public ::testing::WithParamInterface<int>
+{
+};
+
+INSTANTIATE_TEST_SUITE_P(LastTouched, LastTouchedHeld, ::testing::Range(0, 2 * END_COUNT));
+
+TEST_P(LastTouchedHeld, TheVolumeNeverChanges)
+{
+    int end = GetParam() % END_COUNT;
+    bool hasSensor = GetParam() >= END_COUNT;
+    StartTouched("M");
+    Touch(0, 0, 2);
+    if (hasSensor)
+        Button(0, TOUCH, PRESS);
+    Fader(0, 8, 3000);
+    if (end == END_OTHER_EFFECT)
+        Button(0, 0x19);
+    else if (end == END_OTHER_TOUCH)
+        Touch(0, 0, 4);
+    else if (end == END_OFFLINE)
+        Track(0)->effects[0].isOffline = true;
+    else if (end == END_REMOVED)
+        Track(0)->effects.erase(Track(0)->effects.begin());
+    else
+        Button(0, PLUGIN);
+    for (int position = 4000; position < 9000; position += 1000)
+        Fader(0, 8, position);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+    EXPECT_EQ(0.5, Value(0, 0, 4)) << "a new parameter waits, too";
+    TakeOutput(0);
+    if (hasSensor)
+        Button(0, TOUCH, RELEASE);
+    Wait(4.);
+    EXPECT_EQ(end == END_OTHER_TOUCH ? 8192 : UNITY, LastFader(TakeOutput(0), 8));
+    EXPECT_EQ(end == END_OTHER_TOUCH ? "P5" : "", MasterName());
+    EXPECT_EQ(1., fakeReaper.master.volume);
+}
+
+TEST_F(LastTouched, AFaderHeldWithinOneUpdateNeverChangesTheVolume)
+{
+    const Bytes move = {0xe8, 0x00, 0x20};
+    for (const char* row : {"M", "MX"})
+    {
+        SCOPED_TRACE(row);
+        StartTouched(row);
+        Touch(0, 0, 2);
+        std::vector<Bytes> events = {
+            {0x90, TOUCH, PRESS},
+            move
+        };
+        if (units.size() == 1)
+            events = {
+                {0x90,  TOUCH, PRESS},
+                {0x90,   0x19, PRESS},
+                move,
+                {0x90, PLUGIN, PRESS},
+                move
+            };
+        else
+            fakeReaper.pendingInput[1] = {
+                {0x90, PLUGIN, PRESS}
+            };
+        ReceiveAtOnce(0, events);
+        Fader(0, 8, 5000);
+        EXPECT_EQ(1., fakeReaper.master.volume);
+        Button(0, TOUCH, RELEASE);
+        Wait(1.);
+        ExpectVolume();
+        TearDown();
+    }
+}
+
+TEST_F(LastTouched, TouchingTheFaderTouchesNoTrack)
+{
+    StartTouched("M");
+    Touch(0, 0, 2);
+    MediaTrack* master = GetMasterTrack(nullptr);
+    Button(0, TOUCH, PRESS);
+    Fader(0, 8, 3000);
+    EXPECT_FALSE(units[0]->GetTouchState(master, 0));
+    EXPECT_FALSE(units[0]->GetTouchState(master, 1));
+    EXPECT_TRUE(Parameter(0, 0, 2)->isHeld);
+    Wait(5.);
+    EXPECT_TRUE(Parameter(0, 0, 2)->isHeld);
+    Button(0, TOUCH, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 2)->isHeld) << "REAPER hears of it";
+}
+
+TEST_F(LastTouched, TheParameterIsReleasedWhateverEndsTheControl)
+{
+    for (int end = 0; end < 3; end++)
+    {
+        SCOPED_TRACE(end);
+        StartTouched("M");
+        Touch(0, 0, 2);
+        Button(0, TOUCH, PRESS);
+        Fader(0, 8, 3000);
+        if (end == 0)
+        {
+            Button(0, PLUGIN);
+            Button(0, TOUCH, RELEASE);
+        }
+        else if (end == 1)
+        {
+            api.setDefault(0, false);
+            Run();
+            EXPECT_EQ("", MasterName());
+        }
+        else
+        {
+            delete units[0];
+            units.clear();
+            fakeReaper.surfaces.clear();
+        }
+        EXPECT_FALSE(Parameter(0, 0, 2)->isHeld);
+        TearDown();
+    }
+}
+
+TEST_F(LastTouched, AParameterOnTwoFadersIsReleasedAfterTheLast)
+{
+    StartTouched("MX");
+    Touch(0, 0, 2);
+    Button(0, TOUCH, PRESS);
+    Fader(0, 8, 3000);
+    Button(1, 0x6a, PRESS);
+    Fader(1, 2, 4000);
+    Button(0, TOUCH, RELEASE);
+    EXPECT_TRUE(Parameter(0, 0, 2)->isHeld);
+    Button(0, TOUCH, PRESS);
+    Fader(0, 8, 3000);
+    Button(1, 0x6a, RELEASE);
+    EXPECT_TRUE(Parameter(0, 0, 2)->isHeld);
+    Button(0, TOUCH, RELEASE);
+    EXPECT_FALSE(Parameter(0, 0, 2)->isHeld);
+}
+
+TEST_F(LastTouched, AScriptGetsTheFaderAndGivesItBack)
+{
+    StartTouched("M");
+    Touch(0, 0, 2);
+    api.setDefault(0, false);
+    MoveMaster(0, 3000);
+    EXPECT_EQ(0.5, Value(0, 0, 2));
+    EXPECT_EQ("", MasterName());
+    api.setDefault(0, true);
+    Wait(0.1);
+    EXPECT_EQ("P3", MasterName());
+}
+
+TEST_F(LastTouched, WithoutMotorsTheFaderHasToReachTheValue)
+{
+    StartTouched("M", LAST_TOUCHED | 8);
+    Fader(0, 8, 14000);
+    Touch(0, 0, 2);
+    EXPECT_EQ("0.50 v", GetFaderText(0, 8));
+    Fader(0, 8, 12000);
+    EXPECT_EQ(0.5, Value(0, 0, 2));
+    Fader(0, 8, 8000);
+    EXPECT_NEAR(8000 / 16383., Value(0, 0, 2), 1e-6);
+    Fader(0, 8, 3000);
+    EXPECT_NEAR(3000 / 16383., Value(0, 0, 2), 1e-6);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+
+    Button(0, PLUGIN);
+    Wait(4.);
+    EXPECT_EQ("0.0 ^", GetFaderText(0, 8));
+    Fader(0, 8, 9000);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+    Fader(0, 8, 14000);
+    EXPECT_GT(fakeReaper.master.volume, 1.);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(14000, LastFader(messages, 8)) << "only the moves of the user";
+}
+
+TEST_F(LastTouched, TheOutputTrackComesBack)
+{
+    StartTouched("M");
+    Track(40)->name = "mcu live";
+    TrackList_UpdateAllExternalSurfaces();
+    Touch(0, 0, 2);
+    MoveMaster(0, 0);
+    EXPECT_EQ(1., Track(40)->volume);
+    Button(0, PLUGIN);
+    Wait(0.1);
+    MoveMaster(0, 0);
+    EXPECT_NEAR(0.001, Track(40)->volume, 1e-6);
+    EXPECT_EQ(1., fakeReaper.master.volume);
+}
+
+TEST_F(LastTouched, ScriptsReadTheNamesOfTheFaders)
+{
+    StartTouched("M");
+    EXPECT_EQ("P1", GetFaderName(0, 0));
+    EXPECT_EQ("P8", GetFaderName(0, 7));
+    Parameter(0, 0, 2)->name = "A name longer than a strip";
+    Touch(0, 0, 2);
+    EXPECT_EQ("A name longer than a strip", MasterName());
+    EXPECT_EQ("", GetFaderName(0, 9)) << "the MCU has no such fader";
+    SelectEffect(2);
+    EXPECT_EQ("Gain", GetFaderName(0, 0));
+    EXPECT_EQ("", GetFaderName(0, 7)) << "an unused band";
+    Button(0, PLUGIN);
+    EXPECT_EQ("", GetFaderName(0, 0)) << "a track";
+
+    char text[8] = "x";
+    EXPECT_EQ(-1, api.getFaderName(1, 8, text, sizeof(text)));
+    EXPECT_STREQ("", text);
+    EXPECT_EQ(-1, api.getFaderName(0, 16, text, sizeof(text)));
+    EXPECT_EQ(-1, api.getFaderName(0, -1, text, sizeof(text)));
+    Button(0, PLUGIN);
+    SelectEffect(0);
+    EXPECT_EQ(26, api.getFaderName(0, 8, text, sizeof(text)));
+    EXPECT_STREQ("A name ", text);
 }

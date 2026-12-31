@@ -71,7 +71,8 @@
 #define CONFIG_EQ_SHIFT 5
 #define CONFIG_EQ_MASK  3
 // Off, so that old configurations have it on
-#define CONFIG_FLAG_FOLLOW_OFF 128
+#define CONFIG_FLAG_FOLLOW_OFF   128
+#define CONFIG_FLAG_LAST_TOUCHED 256
 
 // Windows holds a MIDI port for about a second after it was closed, but a new
 // setting makes REAPER open it again at once.
@@ -112,6 +113,14 @@ enum
     TARGET_SEND_PAN,
     TARGET_PARAMETER,
     TARGET_EQ
+};
+
+// What the master fader controls
+enum
+{
+    MASTER_NOTHING,
+    MASTER_VOLUME, // or the pan, of the master track or the output track
+    MASTER_PARAMETER
 };
 
 namespace ReaMCULive
@@ -161,6 +170,15 @@ struct FocusedEffect
     bool isFocused; // and not, for example, the arrange view
 };
 
+// The parameter that REAPER calls last touched
+struct TouchedParameter
+{
+    MediaTrack* track;   // null when there is none in the chain of a track
+    ReaProject* project; // null when nothing was touched
+    GUID guid;           // of the effect
+    int parameter;
+};
+
 HostConfig g_host_config;
 REAPER_PLUGIN_HINSTANCE g_hInst;
 
@@ -174,6 +192,13 @@ static int g_is_split = 0;
 static int g_split_point_idx = 0; // surface split point device index
 
 static FocusedEffect g_focus = {}; // as last seen
+
+// REAPER counts most changes by a unit as a touch, before the call returns. A unit
+// makes them only in Run() and when it is deleted, so another answer after that is its
+// own. While no master fader can control a parameter, none of these is kept up to date.
+static TouchedParameter g_answer = {};     // when the current Run() started
+static TouchedParameter g_own_answer = {}; // after the last change by a unit
+static TouchedParameter g_last_touch = {}; // in the effect that plug-in mode showed then
 
 // Set to have the next Run() update all surfaces once, however many changes
 // asked for it.
@@ -438,9 +463,32 @@ static int FindEffect(MediaTrack* track, const GUID* wanted)
     return -1;
 }
 
-// Finds only effects in the chain of a track, and none on items, in containers or
-// for the input. GetTouchedOrFocusedFX() exists since REAPER 7 and replaces
-// GetFocusedFX2(), which counts the tracks from 1.
+// Returns -1 also when the track or its project is gone.
+static int FindEffectInProject(ReaProject* project, MediaTrack* track, const GUID* wanted)
+{
+    if (!track || !ValidatePtr2(project, project, "ReaProject*") || !ValidatePtr2(project, track, "MediaTrack*"))
+        return -1;
+    return FindEffect(track, wanted);
+}
+
+// Returns the track of an effect in its chain, and null for effects on items, in
+// containers or for the input. The tracks count from 0 for the master track.
+static MediaTrack* FindEffectTrack(int trackId, int item, int effect, GUID* guid)
+{
+    MediaTrack* track = item < 0 ? CSurf_TrackFromID(trackId, false) : nullptr;
+    // Effects for the input have 0x1000000 added to their number, and effects in
+    // containers 0x2000000.
+    if (!track || effect < 0 || effect >= TrackFX_GetCount(track))
+        return nullptr;
+    const GUID* found = TrackFX_GetFXGUID(track, effect);
+    if (!found)
+        return nullptr;
+    *guid = *found;
+    return track;
+}
+
+// Finds only effects in the chain of a track. GetTouchedOrFocusedFX() exists since
+// REAPER 7 and replaces GetFocusedFX2(), which counts the tracks from 1.
 static FocusedEffect GetFocusedEffect()
 {
     int track = 0; // from 0 for the master track
@@ -464,15 +512,35 @@ static FocusedEffect GetFocusedEffect()
         isFocused = !(state & 4);
     }
 
-    MediaTrack* owner = item < 0 ? CSurf_TrackFromID(track, false) : nullptr;
-    // Effects for the input have 0x1000000 added to their number, and effects in
-    // containers 0x2000000.
-    if (!owner || effect < 0 || effect >= TrackFX_GetCount(owner))
+    FocusedEffect focused = {nullptr, {}, isFocused};
+    focused.track = FindEffectTrack(track, item, effect, &focused.guid);
+    return focused.track ? focused : FocusedEffect();
+}
+
+// Finds the same effects as GetFocusedEffect(). Each project has its own answer.
+static TouchedParameter GetTouchedParameter()
+{
+    int track = 0; // from 0 for the first track
+    int item = -1;
+    int take = -1;
+    int effect = -1;
+    TouchedParameter touched = {};
+    if (!GetTouchedOrFocusedFX || !GetTouchedOrFocusedFX(0, &track, &item, &take, &effect, &touched.parameter))
         return {};
-    const GUID* guid = TrackFX_GetFXGUID(owner, effect);
-    if (!guid)
-        return {};
-    return {owner, *guid, isFocused};
+    touched.track = FindEffectTrack(track + 1, item, effect, &touched.guid);
+    touched.project = EnumProjects(-1, nullptr, 0);
+    return touched;
+}
+
+static bool IsSameParameter(const TouchedParameter* a, const TouchedParameter* b)
+{
+    return a->track == b->track && a->parameter == b->parameter && !memcmp(&a->guid, &b->guid, sizeof(GUID));
+}
+
+// Clicking the bypass in REAPER is a touch, and loading a preset is one of the bypass.
+static bool IsBypass(MediaTrack* track, int effect, int parameter)
+{
+    return TrackFX_GetParamFromIdent && TrackFX_GetParamFromIdent(track, effect, ":bypass") == parameter;
 }
 
 static bool IsSameEffect(const FocusedEffect* effect, MediaTrack* track, const GUID* guid)
@@ -571,6 +639,16 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
         GetEqText(&target->eq, text);
         break;
     }
+}
+
+// Writes the name of the parameter, or nothing when the target is none.
+static void GetTargetName(const Target* target, char name[TEXT_SIZE])
+{
+    name[0] = 0;
+    if (target->type == TARGET_PARAMETER)
+        TrackFX_GetParamName(target->track, target->effect, target->parameter, name, TEXT_SIZE);
+    else if (target->type == TARGET_EQ)
+        GetEqControlName(&target->eq, name);
 }
 
 // Where a fader is when it shows the value, or -1 when there is none
@@ -675,7 +753,9 @@ public:
     double m_fader_lasttouch[FADER_COUNT] = {};
     double m_fader_lastmove = 0;
     bool m_repos_faders = false;
-    bool m_has_master_volume = true; // otherwise the master fader does nothing
+    int m_master_control = MASTER_VOLUME;
+    TouchedParameter m_master_parameter = {}; // for MASTER_PARAMETER
+    ParameterMove m_master_move = {};         // of that parameter
     int m_encoder_pos[STRIP_COUNT] = {};
     double m_pan_lasttouch[STRIP_COUNT] = {};
     MediaTrack* m_moved_tracks[CONTROL_COUNT][FADER_COUNT] = {}; // what the last move changed,
@@ -732,31 +812,135 @@ public:
         return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
     }
 
-    // The rightmost master fader of all units controls the master volume. Extenders have
-    // none, and a script decides what its units do.
-    static const CSurf_MCULive* FindMasterUnit()
+    // The unit whose master fader is so many places left of the rightmost one, or null.
+    // Extenders have none, and a script decides what its units do.
+    static CSurf_MCULive* FindMasterUnit(int placesLeft)
     {
-        const CSurf_MCULive* rightmost = nullptr;
-        for (const CSurf_MCULive* mcu : g_mcu_list)
-            if (!mcu->m_is_mcuex && mcu->m_is_default)
-                rightmost = mcu;
-        return rightmost;
+        for (int i = (int)g_mcu_list.size() - 1; i >= 0; i--)
+        {
+            CSurf_MCULive* mcu = g_mcu_list[i];
+            if (!mcu->m_is_mcuex && mcu->m_is_default && placesLeft-- == 0)
+                return mcu;
+        }
+        return nullptr;
     }
 
-    // A fader that is touched keeps what it controls, so that the volume can't jump.
+    // The unit whose master fader can control the last-touched parameter, or null: the
+    // one left of the rightmost, or the only one
+    static CSurf_MCULive* FindParameterUnit()
+    {
+        CSurf_MCULive* left = FindMasterUnit(1);
+        CSurf_MCULive* mcu = left ? left : FindMasterUnit(0);
+        return mcu && (mcu->m_cfg_flags & CONFIG_FLAG_LAST_TOUCHED) ? mcu : nullptr;
+    }
+
+    static void ReadTouch()
+    {
+        if (!FindParameterUnit())
+            return;
+        g_answer = GetTouchedParameter();
+        if (g_answer.project == g_own_answer.project && !IsSameParameter(&g_answer, &g_own_answer))
+            g_own_answer = {}; // touched since, so it can be touched again
+    }
+
+    static void MarkOwnTouch()
+    {
+        if (!FindParameterUnit())
+            return;
+        TouchedParameter answer = GetTouchedParameter();
+        if (answer.track && !IsSameParameter(&answer, &g_answer))
+            g_own_answer = answer;
+    }
+
+    bool IsShowing(const TouchedParameter* touched) const
+    {
+        return touched->track
+            && touched->track == m_effect_track
+            && !memcmp(&touched->guid, &m_effect_guid, sizeof(GUID));
+    }
+
+    // Only touches in the effect that plug-in mode shows count. Others can report some by
+    // themselves, such as a meter that writes automation.
+    static void RememberTouch()
+    {
+        CSurf_MCULive* unit = FindParameterUnit();
+        const CSurf_MCULive* mcu = unit ? unit->FindPluginUnit() : nullptr;
+        if (mcu
+            && mcu->IsShowing(&g_answer)
+            && !IsSameParameter(&g_answer, &g_last_touch)
+            && !IsSameParameter(&g_answer, &g_own_answer)
+            && !IsBypass(g_answer.track, mcu->GetEffectIndex(), g_answer.parameter))
+            g_last_touch = g_answer;
+    }
+
+    // Whether the last touch is in the shown effect, and that has the parameter now
+    bool HasLastTouch()
+    {
+        const CSurf_MCULive* mcu = FindPluginUnit();
+        return mcu && mcu->IsShowing(&g_last_touch) && g_last_touch.parameter < mcu->FindShownEffect().parameterCount;
+    }
+
+    // The one place that decides what the master fader controls. While it is touched, it
+    // keeps what it controls, so that the volume can't jump.
     void UpdateMasterFader()
     {
-        bool hasVolume = FindMasterUnit() == this;
-        if (!m_is_default || hasVolume == m_has_master_volume || IsFaderTouched(MASTER_FADER, m_now))
+        if (!m_is_default)
+        {
+            if (m_master_control == MASTER_PARAMETER)
+                SetMasterControl(MASTER_NOTHING, {});
             return;
-        m_has_master_volume = hasVolume;
+        }
+        if (IsFaderTouched(MASTER_FADER, m_now))
+            return;
+        if (FindParameterUnit() == this && HasLastTouch())
+            SetMasterControl(MASTER_PARAMETER, g_last_touch);
+        else
+            SetMasterControl(FindMasterUnit(0) == this ? MASTER_VOLUME : MASTER_NOTHING, {});
+    }
+
+    void SetMasterControl(int control, TouchedParameter parameter)
+    {
+        if (control == m_master_control && IsSameParameter(&parameter, &m_master_parameter))
+            return;
+        ReleaseMasterParameter();
+        g_is_refresh_needed = g_is_refresh_needed || (control == MASTER_VOLUME && m_master_control != control);
+        m_master_control = control;
+        m_master_parameter = parameter;
+        m_master_move = {};
+        m_motor_due[MASTER_FADER] = 0;
         m_pan_lastpos[MASTER_FADER] = -1;
-        g_is_refresh_needed = g_is_refresh_needed || hasVolume;
+    }
+
+    EffectPlace FindMasterEffect() const
+    {
+        const TouchedParameter* touched = &m_master_parameter;
+        int index = FindEffectInProject(touched->project, touched->track, &touched->guid);
+        return {index, index < 0 ? 0 : GetParameterCount(touched->track, index)};
+    }
+
+    Target GetMasterTarget() const
+    {
+        Target target = {};
+        if (m_master_control == MASTER_VOLUME)
+        {
+            target.track = GetTrackFromID(0);
+            if (target.track)
+                target.type = IsFlipped() ? TARGET_PAN : TARGET_VOLUME;
+        }
+        else if (m_master_control == MASTER_PARAMETER)
+        {
+            EffectPlace effect = FindMasterEffect();
+            target.track = m_master_parameter.track;
+            target.effect = effect.index;
+            target.parameter = m_master_parameter.parameter;
+            target.type = target.parameter < effect.parameterCount ? TARGET_PARAMETER : TARGET_NONE;
+        }
+        return target;
     }
 
     bool IsOnMasterFader(MediaTrack* track) const
     {
-        if (MASTER_FADER >= m_size || !m_has_master_volume)
+        if (MASTER_FADER >= m_size || m_master_control != MASTER_VOLUME)
             return false;
         return g_output_track ? track == g_output_track : CSurf_TrackToID(track, true) == 0;
     }
@@ -764,11 +948,7 @@ public:
     // Returns -1 when the effect that was shown is gone.
     int GetEffectIndex() const
     {
-        if (!m_effect_track
-            || !ValidatePtr2(m_effect_project, m_effect_project, "ReaProject*")
-            || !ValidatePtr2(m_effect_project, m_effect_track, "MediaTrack*"))
-            return -1;
-        return FindEffect(m_effect_track, &m_effect_guid);
+        return FindEffectInProject(m_effect_project, m_effect_track, &m_effect_guid);
     }
 
     EffectPlace FindShownEffect() const
@@ -782,22 +962,20 @@ public:
         return GetTarget(control, strip, FindShownEffect());
     }
 
-    // The one place that decides what a fader or V-Pot controls. The master fader is
-    // always a track, or nothing.
+    // The one place that decides what a fader or V-Pot controls.
     Target GetTarget(int control, int strip, EffectPlace effect) const
     {
-        bool isMaster = strip == MASTER_FADER;
-        if (m_mode == MODE_PLUGIN && !isMaster)
+        if (strip == MASTER_FADER)
+            return GetMasterTarget();
+        if (m_mode == MODE_PLUGIN)
             return GetEffectTarget(control, strip, effect);
 
         bool isPan = (control == CONTROL_FADER) == IsFlipped();
         Target target = {};
-        if (isMaster && !m_has_master_volume)
-            return target;
-        target.track = GetTrackFromID(isMaster ? 0 : strip + GetBankOffset());
+        target.track = GetTrackFromID(strip + GetBankOffset());
         if (!target.track)
             return target;
-        if (m_mode != MODE_SENDS || isMaster)
+        if (m_mode != MODE_SENDS)
         {
             target.type = isPan ? TARGET_PAN : TARGET_VOLUME;
             return target;
@@ -852,7 +1030,8 @@ public:
             return false;
         if (IsEffectTarget(target.type))
         {
-            const ParameterMove* move = &m_parameter_moves[CONTROL_FADER][fader];
+            const ParameterMove* move =
+                fader == MASTER_FADER ? &m_master_move : &m_parameter_moves[CONTROL_FADER][fader];
             if (move->parameter == target.parameter
                 && normalizedToInt14(move->wanted) == from
                 && normalizedToInt14(move->result) == pos)
@@ -1092,9 +1271,9 @@ public:
 
     void RememberMove(int control, int strip, const Target* target, double wanted)
     {
-        ParameterMove* move = &m_parameter_moves[control][strip];
+        ParameterMove* move = strip == MASTER_FADER ? &m_master_move : &m_parameter_moves[control][strip];
         if (move->isHeld && move->parameter != target->parameter)
-            ReleaseParameter(move, target->effect);
+            ReleaseParameter(move, target->track, target->effect);
         move->parameter = target->parameter;
         move->wanted = wanted;
         GetTargetValue(target, &move->result);
@@ -1148,6 +1327,9 @@ public:
 
     bool IsHolding(MediaTrack* track, const GUID* guid, int parameter) const
     {
+        TouchedParameter held = {track, nullptr, *guid, parameter};
+        if (m_master_move.isHeld && IsSameParameter(&held, &m_master_parameter))
+            return true;
         if (m_effect_track != track || memcmp(&m_effect_guid, guid, sizeof(GUID)))
             return false;
         for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
@@ -1162,18 +1344,20 @@ public:
 
     // REAPER keeps a parameter at the value it got, also against automation, until
     // it hears that the edit has ended. Several faders and V-Pots can hold the same
-    // one, also on other units.
-    void ReleaseParameter(ParameterMove* released, int effect)
+    // one, also on other units. The effect is -1 when it is gone.
+    static void ReleaseParameter(ParameterMove* released, MediaTrack* track, int effect)
     {
         released->isHeld = false;
+        const GUID* guid = effect >= 0 ? TrackFX_GetFXGUID(track, effect) : nullptr;
+        if (!guid || released->parameter < 0)
+            return;
         for (const CSurf_MCULive* mcu : g_mcu_list)
-            if (mcu->IsHolding(m_effect_track, &m_effect_guid, released->parameter))
+            if (mcu->IsHolding(track, guid, released->parameter))
                 return;
-        if (effect >= 0 && released->parameter >= 0)
-            TrackFX_EndParamEdit(m_effect_track, effect, released->parameter);
+        TrackFX_EndParamEdit(track, effect, released->parameter);
     }
 
-    // Releases what is no longer touched, or everything.
+    // Releases what is no longer touched, or everything on the strips.
     void ReleaseParameters(bool isForced)
     {
         int effect = GetEffectIndex();
@@ -1186,8 +1370,14 @@ public:
                 bool isTouched =
                     control == CONTROL_FADER ? IsFaderTouched(strip, m_now) : IsEncoderTouched(strip, m_now);
                 if (!isTouched || isForced)
-                    ReleaseParameter(move, effect);
+                    ReleaseParameter(move, m_effect_track, effect);
             }
+    }
+
+    void ReleaseMasterParameter()
+    {
+        if (m_master_move.isHeld)
+            ReleaseParameter(&m_master_move, m_master_parameter.track, FindMasterEffect().index);
     }
 
     bool IsFollowingFocus() const
@@ -1242,6 +1432,8 @@ public:
             m_eq_missing_track = nullptr;
             m_is_value_display_stale = true;
         }
+        RememberTouch();
+        UpdateMasterFader();
     }
 
     void FollowSelectedTrack()
@@ -1859,7 +2051,10 @@ public:
 
     ~CSurf_MCULive()
     {
+        ReadTouch();
         ShowEffect(nullptr, 0); // releases its parameters and closes its window
+        ReleaseMasterParameter();
+        MarkOwnTouch();
         g_mcu_list.erase(std::remove(g_mcu_list.begin(), g_mcu_list.end(), this), g_mcu_list.end());
         if (g_mcu_list.empty()) // new surfaces start without a split
         {
@@ -1942,6 +2137,7 @@ public:
     }
 
     void RunOutput();
+    void RunMasterMotor();
     void RunPluginStrips(EffectPlace effect);
     void RunStripTexts(EffectPlace effect);
     void WriteStripText(int row, int strip, const char* text, bool isStale);
@@ -1965,14 +2161,16 @@ public:
     {
         m_now = time_precise();
 
+        ReadTouch();
         ValidateOutputTrack();
-        UpdateMasterFader();
 
         if (m_midiin)
             ReadInput();
 
         FollowReaper();
         ReleaseParameters(false);
+        if (!IsFaderTouched(MASTER_FADER, m_now))
+            ReleaseMasterParameter();
 
         if (m_is_default)
         {
@@ -2013,7 +2211,8 @@ public:
         }
 
         RunMotors();
-        RunActions(); // last, as it can delete this surface
+        RunActions();   // can delete this surface, so nothing may use it anymore
+        MarkOwnTouch(); // uses only what all units share
     }
 
     void RunMotors()
@@ -2440,12 +2639,21 @@ void CSurf_MCULive::RunOutput()
         return;
     if (!m_is_mcuex)
         RunTimeDisplay();
-    if (!m_is_mcuex && !m_has_master_volume && IsFaderStill(MASTER_FADER))
-        MoveMotor(MASTER_FADER, 0); // down, as unused faders are in plug-in mode
+    RunMasterMotor();
     if (m_mode == MODE_PLUGIN)
         RunPluginStrips(effect);
     else
         RunMeters();
+}
+
+// REAPER reports only the changes of the master volume.
+void CSurf_MCULive::RunMasterMotor()
+{
+    if (m_is_mcuex || m_master_control == MASTER_VOLUME || !IsFaderStill(MASTER_FADER))
+        return;
+    Target target = GetMasterTarget();
+    int pos = GetTargetPos(&target);
+    MoveMotor(MASTER_FADER, std::max(pos, 0)); // down when it controls nothing
 }
 
 // Sends what has changed. REAPER doesn't report every change of an effect, such
@@ -2512,10 +2720,7 @@ void CSurf_MCULive::RunStripTexts(EffectPlace effect)
         char text[VALUE_TEXT_SIZE] = "";
         GetTargetText(&target, text);
         WriteStripText(1, i, text, isStale);
-        if (target.type == TARGET_PARAMETER)
-            TrackFX_GetParamName(target.track, target.effect, target.parameter, names[i], TEXT_SIZE);
-        else if (target.type == TARGET_EQ)
-            GetEqControlName(&target.eq, names[i]);
+        GetTargetName(&target, names[i]);
     }
     if (m_mode != MODE_PLUGIN)
         return;
@@ -2771,6 +2976,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             CheckDlgButton(hwndDlg, IDC_CHECK3, BST_CHECKED);
         if (!(parms[4] & CONFIG_FLAG_FOLLOW_OFF))
             CheckDlgButton(hwndDlg, IDC_CHECK4, BST_CHECKED);
+        if (parms[4] & CONFIG_FLAG_LAST_TOUCHED)
+            CheckDlgButton(hwndDlg, IDC_CHECK5, BST_CHECKED);
         for (int kind = EQ_REAEQ; kind < EQ_KIND_COUNT; kind++)
             SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_ADDSTRING, 0, (LPARAM)GetEqKindName(kind));
         SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_SETCURSEL, GetEqToInsert(parms[4]) - EQ_REAEQ, 0);
@@ -2792,6 +2999,8 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 cflags |= CONFIG_FLAG_EFFECT_WINDOW;
             if (!IsDlgButtonChecked(hwndDlg, IDC_CHECK4))
                 cflags |= CONFIG_FLAG_FOLLOW_OFF;
+            if (IsDlgButtonChecked(hwndDlg, IDC_CHECK5))
+                cflags |= CONFIG_FLAG_LAST_TOUCHED;
             int eq = SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_GETCURSEL, 0, 0);
             if (eq != CB_ERR)
                 cflags |= eq << CONFIG_EQ_SHIFT;
@@ -3138,6 +3347,29 @@ static int GetFXMapping(const char* fxIdent, int control, int number)
         snprintf(g_read_mapping.identifier, IDENTIFIER_SIZE, "%s", fxIdent);
     }
     return GetMappedParameter(&g_read_mapping.mapping, control, number);
+}
+
+static const char* defstring_GetFaderName =
+    "int\0int,int,char*,int\0"
+    "device,faderIdx,textOut,textOut_sz\0"
+    "Gets the name of the parameter that a zero-indexed fader controls. Number 8 is the "
+    "master fader, which can control the parameter that was last touched in REAPER. "
+    "Empty when the fader controls no parameter. Returns the size of the whole name in "
+    "bytes, or -1 for an unknown device or fader.";
+
+static int GetFaderName(int device, int faderIdx, char* textOut, int textOut_sz)
+{
+    textOut[0] = 0;
+    CSurf_MCULive* mcu = GetSurface(device);
+    if (!mcu || !IsInRange(faderIdx, FADER_COUNT))
+        return -1;
+    if (!mcu->m_is_default || faderIdx > MASTER_FADER)
+        return 0;
+    char name[TEXT_SIZE] = "";
+    Target target = mcu->GetTarget(CONTROL_FADER, faderIdx);
+    GetTargetName(&target, name);
+    snprintf(textOut, textOut_sz, "%s", name);
+    return (int)strlen(name);
 }
 
 static const char* defstring_GetFaderText =
@@ -3523,6 +3755,7 @@ void RegisterAPI()
         API_FUNCTION(GetEffectName),
         API_FUNCTION(GetEncoderValue),
         API_FUNCTION(GetFXMapping),
+        API_FUNCTION(GetFaderName),
         API_FUNCTION(GetFaderText),
         API_FUNCTION(GetFaderValue),
         API_FUNCTION(GetMIDIMessage),

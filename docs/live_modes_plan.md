@@ -31,7 +31,8 @@ two master faders       [nothing] [master volume]
 three master faders     [nothing] [nothing] [master volume]
 ```
 
-- A fixed master fader is a safety feature in live use: it is there to shut everything off when something goes wrong. The rightmost one is where a single unit has it, too.
+- A fixed master fader is a safety feature in live use: it is there to shut everything off when something goes wrong.
+- In plug-in mode, the one left of the rightmost can control a parameter instead (step 8).
 - A master fader that does nothing is down, as unused faders are in plug-in mode, and a move changes nothing in REAPER. REAPER hears no touch of a track from it, so it writes no automation. Scripts can still read and move it.
 - Extenders have no master fader. They don't count, and are sent nothing for one.
 - A unit whose default functions a script has turned off doesn't count, as the script decides what its faders do.
@@ -126,7 +127,7 @@ The unit controls one effect on the selected track, or the one that has the focu
 | --- | --- |
 | V-Pots 1 to 8 | Eight parameters, in small steps |
 | Faders 1 to 8 | The same eight parameters |
-| Master fader | Master volume, as in the other modes |
+| Master fader | Master volume, as in the other modes, or a parameter (step 8) |
 | Display | Name and value of each parameter |
 | Select 1 to 8, or push a V-Pot | Choose the effect; the Select light shows the current one |
 | Mute 1 to 8 | Turn the effect on or off; the light shows that it is off |
@@ -283,6 +284,38 @@ Seen in REAPER 7.86, and why it is built this way:
 - `GetTouchedOrFocusedFX(1)` still gives the effect after a click in the window of a script. For an item effect, it gives the number of the item on its track.
 - Deferred scripts wait while a menu of `gfx.showmenu` is open. In its items, `|` starts the next item and `&` underlines a letter, while `>`, `<`, `#` and `!` count only at the start.
 
+## Step 8: last-touched parameter on the master fader (done)
+
+A click on a knob of the shown effect in REAPER puts it on the master fader, without paging or mapping. The checkbox "Master fader controls last-touched parameter in plug-in mode" is off by default, also for old configurations.
+
+```text
+one master fader        [last-touched or master volume]
+two master faders       [last-touched or nothing] [master volume]
+three master faders     [nothing] [last-touched or nothing] [master volume]
+```
+
+- With several units, only the one left of the rightmost can have the parameter, when the setting is on for it. It has it while any unit is in plug-in mode, also when it shows tracks or is flipped, as the Plug-in button switches only the last unit.
+- Only touches in the effect that plug-in mode shows count. The last one is remembered, so going to another effect and back brings it back, unless something was touched there.
+- When an effect gets shown and REAPER's last touch is already in it, that counts, too. An example is a knob of another effect that the unit then follows.
+- What a unit changes doesn't count, and neither does the bypass.
+- Without a parameter, a single unit has the master volume, and the unit left of the rightmost has nothing. That is so without a unit in plug-in mode, before a touch in the shown effect, while the effect is offline, after it was removed, and before REAPER 7.
+- While the fader is touched, it keeps what it controls. When the effect goes away then, the fader controls nothing until it is released, and never the volume.
+- While it is on a parameter, REAPER hears no touch of a track, so it writes no automation of the volume. It hears when the parameter is released.
+- Without motors, the fader has to reach the value first, in both directions.
+- `MCULive_GetFaderName` returns the name of the parameter on a fader. The monitor shows it with the value of the master fader.
+
+Seen in REAPER 7.86 with `GetTouchedOrFocusedFX(0, ...)`, and why it is built this way:
+
+- Dragging, clicking or typing a value in the window of an effect counts as a touch. A click on the bypass gives the parameter "Bypass", and so does loading a preset with the API. A preset chosen in the window of ReaComp gave its first parameter.
+- `TrackFX_SetParam`, `TrackFX_SetParamNormalized`, `TrackFX_EndParamEdit`, `TrackFX_SetEnabled`, `TrackFX_SetPresetByIndex` and `TrackFX_SetEQParam` with a value count, too, and the answer has changed when the call returns. A unit makes such changes only in `Run()` or when it is deleted, so an answer that has changed after that is its own. A real touch is read before that.
+- `BANDTYPE0` and `BANDENABLED0`, a band that the extension adds to ReaEQ, seeking, undo, redo, going offline or online, and `TrackFX_SetEnabled` while the effect is offline don't count. Closing the window of ReaEQ counts after `TrackFX_SetEQParam` has set a value.
+- Automation doesn't count in any automation mode, and neither does an LFO on a parameter. This was tried with ReaComp, ReaEQ, a JSFX, Pro-Q 4 and other plug-ins.
+- An effect that reports its own changes to REAPER counts as touched, with nobody touching anything. The JS Loudness Meter does so with "Output loudness values as automation" on, and it does it all the time. This is why touches in other effects are ignored. One in the shown effect can still move the fader to another parameter.
+- The answer has track -1 for the master track, an item number for item effects, and 0x1000000 or 0x2000000 added to the number of input effects and effects in containers. It follows an effect that is moved, stays when the effect goes offline, and is empty after it was removed.
+- Each project tab has its own answer, which comes back with the tab.
+- `TrackFX_GetParamFromIdent` with `:bypass` finds the bypass, whose name can be translated. It returns -1 while the effect is offline.
+- After a unit has moved a parameter, a touch of the same one in REAPER can't be seen, as the answer stays the same.
+
 ## Tests
 
 Write these first, in `src/csurf_mcu_test.cpp`:
@@ -305,5 +338,8 @@ Write these first, in `src/csurf_mcu_test.cpp`:
 - Step 7: the three EQs refuse mappings, and keep their layout when one is saved.
 - Step 7: the page of the highest mapped number, clearing it while the page is shown, an effect that is offline there, and a parameter that the plug-in doesn't have.
 - Step 7: identifiers that an ini file can't hold, malformed saved text, and invalid arguments.
+- Step 8: which master fader has the volume and which the parameter, with one to three units and extenders, in every mode.
+- Step 8: changes on every unit, the bypass and other effects leave the parameter, and a touch right before a change on a unit counts.
+- Step 8: a held fader never changes the volume, whatever ends the control of the parameter.
 
 Hardware checks are done once, on the X-Touch Compact, after all steps. They are not repeated on the BCF2000.

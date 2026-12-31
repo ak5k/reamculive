@@ -69,6 +69,8 @@ three units    [nothing] [nothing] [master volume]
 * Extenders have no master fader, so they don't count.
 * A unit whose default functions a script has turned off doesn't count either. Add a MIDI keyboard as "MCU Live Extender", so that it never takes the master volume from a unit.
 
+In plug-in mode, one master fader can control the [last-touched parameter](#last-touched-parameter) instead.
+
 ### Plug-in mode
 
 The unit controls one effect. It starts with the first one on the selected track, or with the one that is [open in REAPER](#following-the-focused-effect), and shows the effect that you click there. Select the master track in REAPER, or click one of its effects.
@@ -76,7 +78,7 @@ The unit controls one effect. It starts with the first one on the selected track
 | Control | Function in plug-in mode |
 | --- | --- |
 | Faders and V-Pots 1 to 8 | The same eight parameters, unless you have [mapped](#mapping-parameters) others; V-Pots move them in small steps |
-| Master fader | [Master volume](#master-fader) |
+| Master fader | [Master volume](#master-fader), or the [last-touched parameter](#last-touched-parameter) |
 | Select, or push a V-Pot | Choose one of the first eight effects; the light shows the current one |
 | Mute | Turn the effect on or off; the light shows that it is off |
 | Rec arm 1 to 8 | Go to parameter page 1 to 8 |
@@ -103,6 +105,27 @@ Click or open the window of an effect in REAPER, or choose an effect in an FX ch
 * Clicking an effect never turns plug-in mode on. Effects on items, input effects and effects in containers are ignored.
 
 Turn off "Follow focused effect" in the settings of the control surface to stop both the unit and the FX chain window from following.
+
+#### Last-touched parameter
+
+Turn on "Master fader controls last-touched parameter in plug-in mode" in the settings of the control surface, click a knob of the shown effect in REAPER, and it is on the master fader. This is off at first, and needs REAPER 7 or later.
+
+With several units, only the unit left of the rightmost one can do this. It does so while any unit is in plug-in mode, also when it shows tracks itself. The setting has no effect on the other units.
+
+```text
+one unit       [last-touched, or master volume]
+two units      [last-touched, or nothing] [master volume]
+three units    [nothing] [last-touched, or nothing] [master volume]
+```
+
+* **With one unit, the master volume is not at hand while the fader is on a parameter.** Leave plug-in mode to get it back.
+* The fader keeps the last parameter that you touched in the shown effect. Touches in other effects, the bypass, and what you do on the units don't change it.
+* When another effect is shown, or the effect is offline or removed, the fader goes back to the master volume, or down with several units. Going back to the effect brings the parameter back, unless you have touched another shown effect since.
+* While the fader is touched, it keeps what it controls. When its effect goes away then, it does nothing until you release it, so the volume never jumps.
+* Flip has no effect on the parameter.
+* The fader can move to another parameter by itself when the shown effect reports its own changes to REAPER, such as a meter that writes automation.
+* Loading a preset in REAPER can count as touching a parameter.
+* After a unit has moved a parameter, touching the same one in REAPER is not noticed until you touch another one.
 
 #### Mapping parameters
 
@@ -188,7 +211,7 @@ In MC mode, push the small encoders on the right for Track, Send and Plug-in, an
 
 ### Monitor window
 
-`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. In plug-in mode it shows the track and the effect, such as `Kick: ReaComp`. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Close the window to stop it; in REAPER 7 you can also run it again.
+`mculive_monitor.lua` shows the mode of each unit, its track names, and the values on its V-Pots and faders. In plug-in mode it shows the track and the effect, such as `Kick: ReaComp`, and the [last-touched parameter](#last-touched-parameter) while it is on the master fader, such as `Master fader: Threshold  -18.0`. It never changes anything. In the action list, choose New action > Load ReaScript to load it, and run it or add it to a toolbar. The button is lit while the window is open. Close the window to stop it; in REAPER 7 you can also run it again.
 
 ### Mapping window
 
@@ -223,6 +246,7 @@ MCULive_GetDisplay
 MCULive_GetEffectName
 MCULive_GetEncoderValue
 MCULive_GetFXMapping
+MCULive_GetFaderName
 MCULive_GetFaderText
 MCULive_GetFaderValue
 MCULive_GetMIDIMessage

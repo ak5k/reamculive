@@ -591,6 +591,30 @@ static FakeParameter* GetParameter(MediaTrack* track, int index, int parameter)
     return &effect->parameters[parameter];
 }
 
+static void Touch(MediaTrack* track, int index, int parameter)
+{
+    if (GetEffect(track, index))
+        fakeReaper.touch = {track, GetEffect(track, index)->guid, -1, 0, parameter};
+}
+
+// Has none while the effect is offline.
+static int FakeParameterFromIdent(MediaTrack* track, int index, const char* ident)
+{
+    const FakeEffect* effect = GetEffect(track, index);
+    for (int i = 0; effect && !effect->isOffline && i < (int)effect->parameters.size(); i++)
+        if (effect->parameters[i].ident == ident)
+            return i;
+    return -1;
+}
+
+// Not while the effect is offline
+static void TouchBypass(MediaTrack* track, int index)
+{
+    int bypass = FakeParameterFromIdent(track, index, ":bypass");
+    if (bypass >= 0)
+        Touch(track, index, bypass);
+}
+
 static int FakeEffectCount(MediaTrack* track)
 {
     return (int)ToFake(track)->effects.size();
@@ -612,6 +636,7 @@ static void FakeSetEffectEnabled(MediaTrack* track, int index, bool isEnabled)
 {
     if (GetEffect(track, index))
         GetEffect(track, index)->isEnabled = isEnabled;
+    TouchBypass(track, index);
 }
 
 static bool FakeEffectOffline(MediaTrack* track, int index)
@@ -700,6 +725,7 @@ static bool FakeSetParameterNormalized(MediaTrack* track, int index, int paramet
         return false;
     SetNormalized(fake, value);
     fake->isHeld = true;
+    Touch(track, index, parameter);
     return true;
 }
 
@@ -710,6 +736,7 @@ static bool FakeSetParameter(MediaTrack* track, int index, int parameter, double
         return false;
     SetRaw(fake, value);
     fake->isHeld = true;
+    Touch(track, index, parameter);
     GetEffect(track, index)->setCount++;
     GetEffect(track, index)->hasHiddenChange = false;
     return true;
@@ -718,9 +745,11 @@ static bool FakeSetParameter(MediaTrack* track, int index, int parameter, double
 static bool FakeEndParameterEdit(MediaTrack* track, int index, int parameter)
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
-    if (fake)
-        fake->isHeld = false;
-    return fake != nullptr;
+    if (!fake)
+        return false;
+    fake->isHeld = false;
+    Touch(track, index, parameter);
+    return true;
 }
 
 static HWND FakeFloatingWindow(MediaTrack* track, int index)
@@ -802,13 +831,43 @@ static bool FindFocusedEffect(int* trackIndex, int* effectIndex)
     return false;
 }
 
+// Returns false when the effect is gone, or is of another project.
+static bool FindTouchedParameter(int* trackIndex, int* item, int* effectIndex, int* parameter)
+{
+    const FakeTouch& touch = fakeReaper.touch;
+    if (!touch.track || !FakeValidatePtr2(nullptr, touch.track, "MediaTrack*"))
+        return false;
+    *trackIndex = FakeTrackToID(touch.track, false) - 1;
+    *item = touch.item;
+    *effectIndex = touch.special;
+    *parameter = touch.parameter;
+    if (touch.special || touch.item >= 0)
+        return true;
+    for (int i = 0; i < FakeEffectCount(touch.track); i++)
+        if (!memcmp(&GetEffect(touch.track, i)->guid, &touch.guid, sizeof(GUID)))
+        {
+            *effectIndex = i;
+            return true;
+        }
+    return false;
+}
+
 static bool FakeGetTouchedOrFocusedEffect(int mode, int* track, int* item, int* take, int* effect, int* state)
 {
+    if (mode == 0)
+    {
+        fakeReaper.calls.touchedParameter++;
+        *take = -1;
+        if (FindTouchedParameter(track, item, effect, state))
+            return true;
+        *track = *item = *effect = *state = -1;
+        return false;
+    }
     fakeReaper.calls.focusedEffect++;
     *item = fakeReaper.focus.item;
     *take = 0;
     *state = fakeReaper.focus.isFocused ? 0 : 1;
-    if (mode == 1 && FindFocusedEffect(track, effect))
+    if (FindFocusedEffect(track, effect))
         return true;
     *track = *item = *take = *effect = -1;
     return false;
@@ -864,6 +923,7 @@ static bool FakeSetPreset(MediaTrack* track, int index, int preset)
             effect->bandTypes = factory.bandTypes;
             effect->areBandsOn = factory.areBandsOn;
         }
+    TouchBypass(track, index);
     return true;
 }
 
@@ -998,6 +1058,7 @@ FakeSetEqParameter(MediaTrack* track, int index, int bandType, int bandIndex, in
     parameter->isStuck = false;
     SetNormalized(parameter, value);
     parameter->isStuck = true;
+    Touch(track, index, band * 3 + parameterType);
     return true;
 }
 
@@ -1164,6 +1225,7 @@ void ResetFakeReaper(int trackCount)
     FAKE(TrackFX_GetParamName, FakeParameterName);
     FAKE(TrackFX_GetFormattedParamValue, FakeParameterText);
     FAKE(TrackFX_GetParamNormalized, FakeParameterNormalized);
+    FAKE(TrackFX_GetParamFromIdent, FakeParameterFromIdent);
     FAKE(TrackFX_GetParamEx, FakeParameterRange);
     FAKE(TrackFX_GetParameterStepSizes, FakeParameterSteps);
     FAKE(TrackFX_SetParamNormalized, FakeSetParameterNormalized);
@@ -1231,6 +1293,11 @@ void ClickFakeEffectInChain(int track, int effect)
 void ClickFakeArrangeView()
 {
     fakeReaper.focus.isFocused = false;
+}
+
+void TouchFakeParameter(int track, int effect, int parameter)
+{
+    Touch(GetFakeTrack(track), effect, parameter);
 }
 
 void SetFakeWireStuck(int device, bool isStuck)
