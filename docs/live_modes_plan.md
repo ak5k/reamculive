@@ -308,7 +308,8 @@ three master faders     [nothing] [last-touched or nothing] [master volume]
 
 Seen in REAPER 7.86 with `GetTouchedOrFocusedFX(0, ...)`, and why it is built this way:
 
-- Dragging, clicking or typing a value in the window of an effect counts as a touch. A click on the bypass gives the parameter "Bypass", and so does loading a preset with the API. A preset chosen in the window of ReaComp gave its first parameter.
+- Dragging, clicking or typing a value in the window of an effect counts as a touch. A click on the bypass gives the parameter "Bypass".
+- Loading a preset, in the window or with the API, gives the parameter that was touched last in that effect. That can be the bypass.
 - `TrackFX_SetParam`, `TrackFX_SetParamNormalized`, `TrackFX_EndParamEdit`, `TrackFX_SetEnabled`, `TrackFX_SetPresetByIndex` and `TrackFX_SetEQParam` with a value count, too, and the answer has changed when the call returns. A unit makes such changes only in `Run()` or when it is deleted, so an answer that has changed after that is its own. A real touch is read before that.
 - `BANDTYPE0` and `BANDENABLED0`, a band that the extension adds to ReaEQ, seeking, undo, redo, going offline or online, and `TrackFX_SetEnabled` while the effect is offline don't count. Closing the window of ReaEQ counts after `TrackFX_SetEQParam` has set a value.
 - Automation doesn't count in any automation mode, and neither does an LFO on a parameter. This was tried with ReaComp, ReaEQ, a JSFX, Pro-Q 4 and other plug-ins.

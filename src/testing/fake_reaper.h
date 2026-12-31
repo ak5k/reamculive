@@ -51,6 +51,7 @@ struct FakeEffect
     std::vector<bool> areBandsOn;
     bool hasHiddenChange = false; // of a setting of ReaEQ, which gets no undo step until a parameter is set
     int setCount = 0;             // of TrackFX_SetParam()
+    int touchedParameter = 0;     // the last one in this effect
     bool isEnabled = true;
     bool isOffline = false;
     HWND window = nullptr;      // floating

@@ -124,7 +124,7 @@ three units    [nothing] [last-touched, or nothing] [master volume]
 * While the fader is touched, it keeps what it controls. When its effect goes away then, it does nothing until you release it. After the release, let the motor bring the fader to its new value and touch it again. This keeps the volume from jumping.
 * Flip has no effect on the parameter.
 * The fader can move to another parameter by itself when the shown effect reports its own changes to REAPER, such as a meter that writes automation.
-* Loading a preset in REAPER can count as touching a parameter.
+* Loading a preset counts as touching the parameter that was touched last in that effect.
 * After a unit has moved a parameter, touching the same one in REAPER is not noticed until you touch another one.
 
 #### Mapping parameters

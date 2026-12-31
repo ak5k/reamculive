@@ -593,8 +593,11 @@ static FakeParameter* GetParameter(MediaTrack* track, int index, int parameter)
 
 static void Touch(MediaTrack* track, int index, int parameter)
 {
-    if (GetEffect(track, index))
-        fakeReaper.touch = {track, GetEffect(track, index)->guid, -1, 0, parameter};
+    FakeEffect* effect = GetEffect(track, index);
+    if (!effect)
+        return;
+    effect->touchedParameter = parameter;
+    fakeReaper.touch = {track, effect->guid, -1, 0, parameter};
 }
 
 // ReaEQ takes the values of TrackFX_SetEQParam() over when its window closes.
@@ -933,7 +936,7 @@ static bool FakeSetPreset(MediaTrack* track, int index, int preset)
             effect->bandTypes = factory.bandTypes;
             effect->areBandsOn = factory.areBandsOn;
         }
-    TouchBypass(track, index);
+    Touch(track, index, effect->touchedParameter);
     return true;
 }
 

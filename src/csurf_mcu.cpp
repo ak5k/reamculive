@@ -539,8 +539,8 @@ static bool IsSameParameter(const TouchedParameter* a, const TouchedParameter* b
     return a->track == b->track && a->parameter == b->parameter && !memcmp(&a->guid, &b->guid, sizeof(GUID));
 }
 
-// REAPER calls the bypass touched after a click on it, and after a script has loaded a
-// preset. An effect that is offline doesn't tell which parameter it is.
+// REAPER calls the bypass touched after a click on it, and again after loading a preset.
+// An effect that is offline doesn't tell which parameter it is.
 static bool IsBypass(MediaTrack* track, int effect, int parameter)
 {
     return TrackFX_GetParamFromIdent && TrackFX_GetParamFromIdent(track, effect, ":bypass") == parameter;

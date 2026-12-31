@@ -5877,8 +5877,10 @@ TEST_F(LastTouched, BypassIsIgnored)
     TrackFX_SetEnabled(track, 0, true);
     Wait(0.1);
     EXPECT_EQ("P3", MasterName());
+    TouchFakeParameter(1, 0, 0);
     TrackFX_SetPresetByIndex(track, 0, -2);
     Wait(0.1);
+    EXPECT_EQ(9, fakeReaper.touch.parameter);
     EXPECT_EQ("P3", MasterName());
     Track(0)->effects[0].isOffline = true; // REAPER doesn't tell the number of the bypass now
     Wait(0.1);
