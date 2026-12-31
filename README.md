@@ -108,7 +108,7 @@ Turn off "Follow focused effect" in the settings of the control surface to stop 
 
 #### Last-touched parameter
 
-Turn on "Master fader controls last-touched parameter in plug-in mode" in the settings of the control surface, click a knob of the shown effect in REAPER, and it is on the master fader. This is off at first, and needs REAPER 7 or later.
+Turn on "Master fader controls last-touched parameter in plug-in mode" in the settings of the control surface, and click a knob of the shown effect in REAPER to put its parameter on the master fader. The setting is off by default, and needs REAPER 7 or later.
 
 With several units, only the unit left of the rightmost one can do this. It does so while any unit is in plug-in mode, also when it shows tracks itself. The setting has no effect on the other units.
 
@@ -121,7 +121,7 @@ three units    [nothing] [last-touched, or nothing] [master volume]
 * **With one unit, the master volume is not at hand while the fader is on a parameter.** Leave plug-in mode to get it back.
 * The fader keeps the last parameter that you touched in the shown effect. Touches in other effects, the bypass, and what you do on the units don't change it.
 * When another effect is shown, or the effect is offline or removed, the fader goes back to the master volume, or down with several units. Going back to the effect brings the parameter back, unless you have touched another shown effect since.
-* While the fader is touched, it keeps what it controls. When its effect goes away then, it does nothing until you release it, so the volume never jumps.
+* While the fader is touched, it keeps what it controls. When its effect goes away then, it does nothing until you release it. After the release, let the motor bring the fader to its new value and touch it again. This keeps the volume from jumping.
 * Flip has no effect on the parameter.
 * The fader can move to another parameter by itself when the shown effect reports its own changes to REAPER, such as a meter that writes automation.
 * Loading a preset in REAPER can count as touching a parameter.

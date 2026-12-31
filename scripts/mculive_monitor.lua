@@ -17,6 +17,7 @@ local modes = {
 local eq = { name = "EQ", faders = "gain of each band", vpots = "chosen band",
              buttons = "Select: effect   Mute: on/off   Rec: band   Bank: band" }
 local strip_count = 8
+local master_fader = 8 -- counts from 0
 local row_size = 56 -- characters on one row of the display
 local line_size = row_size + 7 -- the longest line, which is a row and its label
 
@@ -53,9 +54,9 @@ local function unit_text(device)
     display:sub(row_size + 1) .. " V-Pots",
     values .. " faders",
   }
-  local _, parameter = reaper.MCULive_GetFaderName(device, strip_count)
+  local _, parameter = reaper.MCULive_GetFaderName(device, master_fader)
   if parameter ~= "" then
-    local _, value = reaper.MCULive_GetFaderText(device, strip_count)
+    local _, value = reaper.MCULive_GetFaderText(device, master_fader)
     lines[#lines + 1] = shorten(string.format("Master fader: %s  %s", parameter, value))
   end
   lines[#lines + 1] = shown.buttons
@@ -95,7 +96,7 @@ local function run()
   if gfx.getchar() < 0 then return end -- the window was closed
   local text = monitor_text()
   local _, line_breaks = text:gsub("\n", "")
-  if line_breaks + 1 ~= shown_line_count then -- such as after adding a unit
+  if line_breaks + 1 ~= shown_line_count then -- a unit, or the line of a master fader
     shown_line_count = line_breaks + 1
     open_window("", shown_line_count)
   end

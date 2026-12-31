@@ -71,7 +71,8 @@
 #define CONFIG_EQ_SHIFT 5
 #define CONFIG_EQ_MASK  3
 // Off, so that old configurations have it on
-#define CONFIG_FLAG_FOLLOW_OFF   128
+#define CONFIG_FLAG_FOLLOW_OFF 128
+
 #define CONFIG_FLAG_LAST_TOUCHED 256
 
 // Windows holds a MIDI port for about a second after it was closed, but a new
@@ -195,7 +196,8 @@ static FocusedEffect g_focus = {}; // as last seen
 
 // REAPER counts most changes by a unit as a touch, before the call returns. A unit
 // makes them only in Run() and when it is deleted, so another answer after that is its
-// own. While no master fader can control a parameter, none of these is kept up to date.
+// own. All this is kept up to date only while a master fader can control a parameter.
+static bool g_is_reading_touch = false;
 static TouchedParameter g_answer = {};     // when the current Run() started
 static TouchedParameter g_own_answer = {}; // after the last change by a unit
 static TouchedParameter g_last_touch = {}; // in the effect that plug-in mode showed then
@@ -537,7 +539,8 @@ static bool IsSameParameter(const TouchedParameter* a, const TouchedParameter* b
     return a->track == b->track && a->parameter == b->parameter && !memcmp(&a->guid, &b->guid, sizeof(GUID));
 }
 
-// Clicking the bypass in REAPER is a touch, and loading a preset is one of the bypass.
+// REAPER calls the bypass touched after a click on it, and after a script has loaded a
+// preset. An effect that is offline doesn't tell which parameter it is.
 static bool IsBypass(MediaTrack* track, int effect, int parameter)
 {
     return TrackFX_GetParamFromIdent && TrackFX_GetParamFromIdent(track, effect, ":bypass") == parameter;
@@ -754,6 +757,7 @@ public:
     double m_fader_lastmove = 0;
     bool m_repos_faders = false;
     int m_master_control = MASTER_VOLUME;
+    double m_master_change_time = 0;          // since then its moves don't count, or 0
     TouchedParameter m_master_parameter = {}; // for MASTER_PARAMETER
     ParameterMove m_master_move = {};         // of that parameter
     int m_encoder_pos[STRIP_COUNT] = {};
@@ -819,8 +823,11 @@ public:
         for (int i = (int)g_mcu_list.size() - 1; i >= 0; i--)
         {
             CSurf_MCULive* mcu = g_mcu_list[i];
-            if (!mcu->m_is_mcuex && mcu->m_is_default && placesLeft-- == 0)
+            if (mcu->m_is_mcuex || !mcu->m_is_default)
+                continue;
+            if (placesLeft == 0)
                 return mcu;
+            placesLeft--;
         }
         return nullptr;
     }
@@ -836,11 +843,15 @@ public:
 
     static void ReadTouch()
     {
-        if (!FindParameterUnit())
+        bool wasReading = g_is_reading_touch;
+        g_is_reading_touch = FindParameterUnit() != nullptr;
+        if (!g_is_reading_touch)
             return;
         g_answer = GetTouchedParameter();
-        if (g_answer.project == g_own_answer.project && !IsSameParameter(&g_answer, &g_own_answer))
-            g_own_answer = {}; // touched since, so it can be touched again
+        if (!wasReading)
+            g_own_answer = g_answer; // nobody knows who made it
+        else if (g_answer.project == g_own_answer.project && !IsSameParameter(&g_answer, &g_own_answer))
+            g_own_answer = {}; // the user has touched something else, so this one counts next time
     }
 
     static void MarkOwnTouch()
@@ -865,11 +876,13 @@ public:
     {
         CSurf_MCULive* unit = FindParameterUnit();
         const CSurf_MCULive* mcu = unit ? unit->FindPluginUnit() : nullptr;
-        if (mcu
-            && mcu->IsShowing(&g_answer)
-            && !IsSameParameter(&g_answer, &g_last_touch)
-            && !IsSameParameter(&g_answer, &g_own_answer)
-            && !IsBypass(g_answer.track, mcu->GetEffectIndex(), g_answer.parameter))
+        if (!mcu
+            || !mcu->IsShowing(&g_answer)
+            || IsSameParameter(&g_answer, &g_last_touch)
+            || IsSameParameter(&g_answer, &g_own_answer))
+            return;
+        EffectPlace effect = mcu->FindShownEffect();
+        if (effect.parameterCount > 0 && !IsBypass(g_answer.track, effect.index, g_answer.parameter))
             g_last_touch = g_answer;
     }
 
@@ -880,7 +893,7 @@ public:
         return mcu && mcu->IsShowing(&g_last_touch) && g_last_touch.parameter < mcu->FindShownEffect().parameterCount;
     }
 
-    // The one place that decides what the master fader controls. While it is touched, it
+    // The one place that decides what the master fader controls. While it is held, it
     // keeps what it controls, so that the volume can't jump.
     void UpdateMasterFader()
     {
@@ -890,7 +903,7 @@ public:
                 SetMasterControl(MASTER_NOTHING, {});
             return;
         }
-        if (IsFaderTouched(MASTER_FADER, m_now))
+        if (IsFaderHeld(MASTER_FADER, m_now))
             return;
         if (FindParameterUnit() == this && HasLastTouch())
             SetMasterControl(MASTER_PARAMETER, g_last_touch);
@@ -903,12 +916,42 @@ public:
         if (control == m_master_control && IsSameParameter(&parameter, &m_master_parameter))
             return;
         ReleaseMasterParameter();
-        g_is_refresh_needed = g_is_refresh_needed || (control == MASTER_VOLUME && m_master_control != control);
         m_master_control = control;
         m_master_parameter = parameter;
         m_master_move = {};
-        m_motor_due[MASTER_FADER] = 0;
-        m_pan_lastpos[MASTER_FADER] = -1;
+        m_master_change_time = m_now;
+        m_pan_lastpos[MASTER_FADER] = -1; // so that REAPER's next one moves the motor
+        if (HasMasterMotor() && !IsFaderHeld(MASTER_FADER, m_now))
+            SendMotor(MASTER_FADER, GetMasterPos());
+    }
+
+    bool HasMasterMotor() const
+    {
+        return m_midiout && m_is_default && !m_is_mcuex && AreMotorsOn();
+    }
+
+    int GetMasterPos() const
+    {
+        Target target = GetMasterTarget();
+        return std::max(GetTargetPos(&target), 0); // down when it controls nothing
+    }
+
+    // After a change of what it controls, the fader is not where it belongs yet, and
+    // some units send moves for a moment after it is let go.
+    bool IsMasterMoveIgnored() const
+    {
+        if (!AreMotorsOn() || m_master_change_time == 0)
+            return false;
+        return HasTouchState(MASTER_FADER) || m_now - m_master_change_time < FADER_REPOS_SECONDS;
+    }
+
+    // Until it is released, nobody knows what the user wants with a fader that a script
+    // has used.
+    void TakeMasterFaderBack()
+    {
+        if (IsFaderHeld(MASTER_FADER, m_now))
+            SetMasterControl(MASTER_NOTHING, {});
+        UpdateMasterFader();
     }
 
     EffectPlace FindMasterEffect() const
@@ -1211,7 +1254,7 @@ public:
 
         if (fader > MASTER_FADER)
             return;
-        if (isIgnored)
+        if (isIgnored || (fader == MASTER_FADER && IsMasterMoveIgnored()))
         {
             m_repos_faders = AreMotorsOn();
             return;
@@ -1432,8 +1475,6 @@ public:
             m_eq_missing_track = nullptr;
             m_is_value_display_stale = true;
         }
-        RememberTouch();
-        UpdateMasterFader();
     }
 
     void FollowSelectedTrack()
@@ -1850,6 +1891,8 @@ public:
         m_fader_touchstate[fader] = isTouched;
         m_fader_has_sensor[fader] = true;
         m_is_picked_up[fader] = false;
+        if (fader == MASTER_FADER && isTouched)
+            m_master_change_time = 0;
         if (isTouched)
             m_fader_lasttouch[fader] = m_now;
         else
@@ -2162,12 +2205,15 @@ public:
         m_now = time_precise();
 
         ReadTouch();
+        RememberTouch(); // the unit may show another effect after this
         ValidateOutputTrack();
 
         if (m_midiin)
             ReadInput();
 
         FollowReaper();
+        RememberTouch();
+        UpdateMasterFader(); // after all input, as the fader can be held and let go in between
         ReleaseParameters(false);
         if (!IsFaderTouched(MASTER_FADER, m_now))
             ReleaseMasterParameter();
@@ -2211,6 +2257,7 @@ public:
         }
 
         RunMotors();
+        MarkOwnTouch();
         RunActions();   // can delete this surface, so nothing may use it anymore
         MarkOwnTouch(); // uses only what all units share
     }
@@ -2438,7 +2485,6 @@ public:
         return m_pan_lasttouch[encoder] != 0 && now - m_pan_lasttouch[encoder] < FAKE_TOUCH_SECONDS;
     }
 
-    // Faders without a touch sensor count as touched for a while after a move.
     // REAPER writes automation for a touched fader, also when it doesn't move, so
     // with the motors off only one that has taken over its value counts.
     bool IsFaderTouched(int fader, double now) const
@@ -2449,6 +2495,13 @@ public:
             if (!m_is_picked_up[fader] || !IsInControl(fader, m_known_pos[fader], m_known_pos[fader]))
                 return false;
         }
+        return IsFaderHeld(fader, now);
+    }
+
+    // Whether a finger is on the fader. Without a touch sensor, that is for a while after
+    // a move.
+    bool IsFaderHeld(int fader, double now) const
+    {
         if (HasTouchState(fader))
             return m_fader_touchstate[fader];
         return m_fader_lasttouch[fader] != 0 && now - m_fader_lasttouch[fader] < FAKE_TOUCH_SECONDS;
@@ -2646,14 +2699,11 @@ void CSurf_MCULive::RunOutput()
         RunMeters();
 }
 
-// REAPER reports only the changes of the master volume.
+// REAPER reports the changes of the master volume, but not all of a parameter.
 void CSurf_MCULive::RunMasterMotor()
 {
-    if (m_is_mcuex || m_master_control == MASTER_VOLUME || !IsFaderStill(MASTER_FADER))
-        return;
-    Target target = GetMasterTarget();
-    int pos = GetTargetPos(&target);
-    MoveMotor(MASTER_FADER, std::max(pos, 0)); // down when it controls nothing
+    if (HasMasterMotor() && m_master_control != MASTER_VOLUME && IsFaderStill(MASTER_FADER))
+        MoveMotor(MASTER_FADER, GetMasterPos());
 }
 
 // Sends what has changed. REAPER doesn't report every change of an effect, such
@@ -3232,6 +3282,7 @@ static void SetDefault(int device, bool isSet)
     if (isBack) // the script may have changed anything
     {
         mcu->SendEverything();
+        mcu->TakeMasterFaderBack();
         g_is_refresh_needed = true;
     }
 }

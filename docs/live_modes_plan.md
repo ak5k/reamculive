@@ -23,7 +23,7 @@ Pan `0x2a` and Instrument `0x2d` stay free for scripts.
 
 ## Master fader (done)
 
-With several units, only the rightmost master fader controls the master volume or the "mcu live" track, in every mode. Until now, the master faders of all units did.
+With several units, only the rightmost master fader controls the master volume or the "mcu live" track, in every mode.
 
 ```text
 one master fader        [master volume]
@@ -299,7 +299,9 @@ three master faders     [nothing] [last-touched or nothing] [master volume]
 - When an effect gets shown and REAPER's last touch is already in it, that counts, too. An example is a knob of another effect that the unit then follows.
 - What a unit changes doesn't count, and neither does the bypass.
 - Without a parameter, a single unit has the master volume, and the unit left of the rightmost has nothing. That is so without a unit in plug-in mode, before a touch in the shown effect, while the effect is offline, after it was removed, and before REAPER 7.
-- While the fader is touched, it keeps what it controls. When the effect goes away then, the fader controls nothing until it is released, and never the volume.
+- While the fader is held, it keeps what it controls. When the effect goes away then, the fader controls nothing until it is released, and never the volume. Held means touched, or moved in the last three seconds when the unit sends no touch messages, with and without motors.
+- After it has changed what it controls, its moves don't count until it is touched again, or for 250 ms when the unit sends no touch messages. Units can send moves shortly after the release, when the motor is not at the new value yet.
+- A fader that is held when a script gives its unit back controls nothing until it is released.
 - While it is on a parameter, REAPER hears no touch of a track, so it writes no automation of the volume. It hears when the parameter is released.
 - Without motors, the fader has to reach the value first, in both directions.
 - `MCULive_GetFaderName` returns the name of the parameter on a fader. The monitor shows it with the value of the master fader.
@@ -313,7 +315,7 @@ Seen in REAPER 7.86 with `GetTouchedOrFocusedFX(0, ...)`, and why it is built th
 - An effect that reports its own changes to REAPER counts as touched, with nobody touching anything. The JS Loudness Meter does so with "Output loudness values as automation" on, and it does it all the time. This is why touches in other effects are ignored. One in the shown effect can still move the fader to another parameter.
 - The answer has track -1 for the master track, an item number for item effects, and 0x1000000 or 0x2000000 added to the number of input effects and effects in containers. It follows an effect that is moved, stays when the effect goes offline, and is empty after it was removed.
 - Each project tab has its own answer, which comes back with the tab.
-- `TrackFX_GetParamFromIdent` with `:bypass` finds the bypass, whose name can be translated. It returns -1 while the effect is offline.
+- `TrackFX_GetParamFromIdent` with `:bypass` finds the bypass, whose name can be translated. It returns -1 while the effect is offline, so no touch is remembered then.
 - After a unit has moved a parameter, a touch of the same one in REAPER can't be seen, as the answer stays the same.
 
 ## Tests

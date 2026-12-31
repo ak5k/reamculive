@@ -597,6 +597,16 @@ static void Touch(MediaTrack* track, int index, int parameter)
         fakeReaper.touch = {track, GetEffect(track, index)->guid, -1, 0, parameter};
 }
 
+// ReaEQ takes the values of TrackFX_SetEQParam() over when its window closes.
+static void CloseWindow(MediaTrack* track, int index)
+{
+    FakeEffect* effect = GetEffect(track, index);
+    for (int i = 0; effect->window && i < (int)effect->parameters.size(); i++)
+        if (effect->parameters[i].isStuck)
+            Touch(track, index, i);
+    effect->window = nullptr;
+}
+
 // Has none while the effect is offline.
 static int FakeParameterFromIdent(MediaTrack* track, int index, const char* ident)
 {
@@ -788,7 +798,7 @@ static void FakeShowEffect(MediaTrack* track, int index, int flag)
         FocusWindow(track, index, false);
     }
     if (flag == 2)
-        effect->window = nullptr;
+        CloseWindow(track, index);
 }
 
 // The chain window doesn't get the focus, but a floating window of the effect does.
