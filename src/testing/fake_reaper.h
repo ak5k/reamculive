@@ -92,8 +92,20 @@ struct FakeWire
     bool isStuck = false; // the device takes nothing until this ends
 };
 
+// How often the extension has asked for something, as it does so all the time
+struct FakeCalls
+{
+    int trackGuid;
+    int effectGuid;
+    int effectIdentifier;
+    int focusedEffect;
+    int readState; // of GetExtState
+    int writeState;
+};
+
 struct FakeReaper
 {
+    FakeCalls calls = {};
     double now = 1000.;
     FakeTrack master;
     std::vector<std::unique_ptr<FakeTrack>> tracks;

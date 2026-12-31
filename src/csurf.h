@@ -27,6 +27,4 @@ extern reaper_csurf_reg_t csurf_mcuex_reg;
 
 void RegisterAPI();
 
-midi_Output* CreateThreadedMIDIOutput(midi_Output* output); // returns null on null
-
 } // namespace ReaMCULive

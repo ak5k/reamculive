@@ -188,6 +188,7 @@ static MediaTrack* FakeGetTrack(ReaProject*, int index)
 
 static GUID* FakeGetTrackGUID(MediaTrack* track)
 {
+    fakeReaper.calls.trackGuid++;
     return &ToFake(track)->guid;
 }
 
@@ -254,12 +255,14 @@ static std::string GetStateName(const char* section, const char* key)
 
 static const char* FakeGetExtState(const char* section, const char* key)
 {
+    fakeReaper.calls.readState++;
     std::map<std::string, std::string>::const_iterator found = fakeReaper.state.find(GetStateName(section, key));
     return found == fakeReaper.state.end() ? "" : found->second.c_str();
 }
 
 static void FakeSetExtState(const char* section, const char* key, const char* value, bool isSaved)
 {
+    fakeReaper.calls.writeState++;
     fakeReaper.state[GetStateName(section, key)] = value;
     if (isSaved)
         fakeReaper.savedState[GetStateName(section, key)] = value;
@@ -267,6 +270,7 @@ static void FakeSetExtState(const char* section, const char* key, const char* va
 
 static void FakeDeleteExtState(const char* section, const char* key, bool isSaved)
 {
+    fakeReaper.calls.writeState++;
     fakeReaper.state.erase(GetStateName(section, key));
     if (isSaved)
         fakeReaper.savedState.erase(GetStateName(section, key));
@@ -594,6 +598,7 @@ static int FakeEffectCount(MediaTrack* track)
 
 static GUID* FakeEffectGuid(MediaTrack* track, int index)
 {
+    fakeReaper.calls.effectGuid++;
     FakeEffect* effect = GetEffect(track, index);
     return effect ? &effect->guid : nullptr;
 }
@@ -799,6 +804,7 @@ static bool FindFocusedEffect(int* trackIndex, int* effectIndex)
 
 static bool FakeGetTouchedOrFocusedEffect(int mode, int* track, int* item, int* take, int* effect, int* state)
 {
+    fakeReaper.calls.focusedEffect++;
     *item = fakeReaper.focus.item;
     *take = 0;
     *state = fakeReaper.focus.isFocused ? 0 : 1;
@@ -885,6 +891,7 @@ static int GetBandNumber(const FakeEffect* effect, const char* name, const char*
 
 static bool FakeGetEffectConfig(MediaTrack* track, int index, const char* name, char* value, int size)
 {
+    fakeReaper.calls.effectIdentifier += !strcmp(name, "fx_ident");
     const FakeEffect* effect = GetEffect(track, index);
     int typeBand = GetBandNumber(effect, name, "BANDTYPE");
     int enabledBand = GetBandNumber(effect, name, "BANDENABLED");

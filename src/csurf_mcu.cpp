@@ -138,6 +138,13 @@ struct ParameterMove
     bool isHeld; // until TrackFX_EndParamEdit()
 };
 
+// Where the effect that plug-in mode shows is now
+struct EffectPlace
+{
+    int index;          // in the chain, or -1 when there is none
+    int parameterCount; // 0 while the effect is offline
+};
+
 // What a button asks REAPER to do
 struct ButtonAction
 {
@@ -654,6 +661,8 @@ public:
     ParameterMapping m_mapping;                           // of the effect; has no effect on an EQ
     bool m_is_mapping_stale = false;                      // a script has changed one
     bool m_is_following_eq = false;                       // a new track starts with its first EQ, whatever is open
+    MediaTrack* m_searched_track = nullptr;               // has no EQ, unless its effects change
+    int m_searched_count = 0;                             // of its effects
     MediaTrack* m_eq_missing_track = nullptr;             // has no EQ, as the one of the setting is not installed
     ParameterMove m_parameter_moves[2][STRIP_COUNT] = {}; // by CONTROL_
     signed char m_strip_lights[3 * STRIP_COUNT];          // solo, mute and select as last sent, or -1
@@ -739,13 +748,24 @@ public:
         return FindEffect(m_effect_track, &m_effect_guid);
     }
 
+    EffectPlace FindShownEffect() const
+    {
+        int index = GetEffectIndex();
+        return {index, index < 0 ? 0 : GetParameterCount(m_effect_track, index)};
+    }
+
+    Target GetTarget(int control, int strip) const
+    {
+        return GetTarget(control, strip, FindShownEffect());
+    }
+
     // The one place that decides what a fader or V-Pot controls. The master fader is
     // always a track.
-    Target GetTarget(int control, int strip) const
+    Target GetTarget(int control, int strip, EffectPlace effect) const
     {
         bool isMaster = strip == MASTER_FADER;
         if (m_mode == MODE_PLUGIN && !isMaster)
-            return GetEffectTarget(control, strip);
+            return GetEffectTarget(control, strip, effect);
 
         bool isPan = (control == CONTROL_FADER) == IsFlipped();
         Target target = {};
@@ -767,13 +787,12 @@ public:
 
     // The V-Pots control the chosen band of an EQ, and the faders the gains of the
     // eight bands around it.
-    Target GetEffectTarget(int control, int strip) const
+    Target GetEffectTarget(int control, int strip, EffectPlace effect) const
     {
         Target target = {};
-        int effect = GetEffectIndex();
-        int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
+        int count = effect.parameterCount;
         target.track = m_effect_track;
-        target.effect = effect;
+        target.effect = effect.index;
         if (!IsEqShown())
         {
             int number = m_parameter_page * STRIP_COUNT + strip;
@@ -784,7 +803,7 @@ public:
             return target;
         }
 
-        target.eq = {m_effect_track, effect, &m_equalizer, m_parameter_page, strip};
+        target.eq = {m_effect_track, effect.index, &m_equalizer, m_parameter_page, strip};
         if (control == CONTROL_FADER)
         {
             target.eq.band += strip - m_parameter_page % STRIP_COUNT;
@@ -1189,10 +1208,9 @@ public:
         }
 
         // Also after adding or removing a band, or when the effect goes offline or online
-        int effect = GetEffectIndex();
-        if (effect >= 0
-            && (m_is_mapping_stale || GetParameterCount(m_effect_track, effect) != m_equalizer.parameterCount))
-            ReadEffect(effect);
+        EffectPlace effect = FindShownEffect();
+        if (effect.index >= 0 && (m_is_mapping_stale || effect.parameterCount != m_equalizer.parameterCount))
+            ReadEffect(effect.index);
 
         if (m_eq_missing_track && (m_eq_missing_track != m_track || m_effect_track))
         {
@@ -1219,13 +1237,26 @@ public:
         m_selected_track = selected;
     }
 
+    // Finds the first EQ of the track, or -1, without a search on every update while
+    // there is none.
+    int FindFirstEq()
+    {
+        int count = TrackFX_GetCount(m_track);
+        if (m_track == m_searched_track && count == m_searched_count)
+            return -1;
+        int index = FindEq(m_track);
+        m_searched_track = index < 0 ? m_track : nullptr;
+        m_searched_count = count;
+        return index;
+    }
+
     // The effect that a new track starts with, or -1
-    int GetStartEffect() const
+    int GetStartEffect()
     {
         if (!m_track)
             return -1;
         if (m_is_following_eq)
-            return FindEq(m_track);
+            return FindFirstEq();
         if (!IsFollowingFocus())
             return 0;
         if (g_focus.track == m_track)
@@ -1362,9 +1393,7 @@ public:
     {
         if (IsEqShown())
             return std::max(m_equalizer.bandCount - 1, 0);
-        int effect = GetEffectIndex();
-        int count = effect < 0 ? 0 : GetParameterCount(m_effect_track, effect);
-        int last = std::max(count - 1, GetLastMappedNumber(&m_mapping));
+        int last = std::max(FindShownEffect().parameterCount - 1, GetLastMappedNumber(&m_mapping));
         return std::max(last, 0) / STRIP_COUNT;
     }
 
@@ -1715,7 +1744,8 @@ public:
 
     void OnMIDIEvent(MIDI_event_t* evt)
     {
-        FollowReaper(); // something may have changed since the last event
+        if (m_is_default && m_mode == MODE_PLUGIN)
+            FollowReaper(); // something may have changed since the last event
         int status = evt->midi_message[0];
         int data1 = evt->midi_message[1] & 0x7f;
         int data2 = evt->midi_message[2] & 0x7f;
@@ -1885,8 +1915,8 @@ public:
     }
 
     void RunOutput();
-    void RunPluginStrips();
-    void RunStripTexts();
+    void RunPluginStrips(EffectPlace effect);
+    void RunStripTexts(EffectPlace effect);
     void WriteStripText(int row, int strip, const char* text, bool isStale);
     void RunTimeDisplay();
     void RunMeters();
@@ -1999,7 +2029,9 @@ public:
 
     void SetTrackListChange() override
     {
-        ResolveOutputTrack();
+        if (this == g_mcu_list.front()) // REAPER tells all surfaces before it goes on
+            ResolveOutputTrack();
+        m_searched_track = nullptr;
         if (!m_is_default)
             return;
         m_is_value_display_stale = true;
@@ -2299,6 +2331,9 @@ public:
             return 1;
         }
 
+        if (call == CSURF_EXT_SETFXCHANGE)
+            m_searched_track = nullptr;
+
         if (m_mode != MODE_SENDS || !m_is_default || !m_midiout)
             return 0;
         if (call != CSURF_EXT_SETSENDVOLUME && call != CSURF_EXT_SETSENDPAN)
@@ -2364,23 +2399,23 @@ static void parseParms(const char* str, int parms[PARM_COUNT])
 
 void CSurf_MCULive::RunOutput()
 {
-    RunStripTexts();
+    EffectPlace effect = FindShownEffect();
+    RunStripTexts(effect);
     if (!m_midiout)
         return;
     if (!m_is_mcuex)
         RunTimeDisplay();
     if (m_mode == MODE_PLUGIN)
-        RunPluginStrips();
+        RunPluginStrips(effect);
     else
         RunMeters();
 }
 
 // Sends what has changed. REAPER doesn't report every change of an effect, such
 // as when it goes offline, so this asks for all values.
-void CSurf_MCULive::RunPluginStrips()
+void CSurf_MCULive::RunPluginStrips(EffectPlace effect)
 {
-    int effect = GetEffectIndex();
-    int count = effect < 0 ? 0 : TrackFX_GetCount(m_effect_track);
+    int count = effect.index < 0 ? 0 : TrackFX_GetCount(m_effect_track);
     int unusedPos = m_equalizer.bandCount > 0 ? normalizedToInt14(0.5) : 0; // 0 dB for a band, or down
     for (int i = 0; i < STRIP_COUNT; i++)
     {
@@ -2388,12 +2423,12 @@ void CSurf_MCULive::RunPluginStrips()
         // the motor waits until the fader has been still for a moment.
         if (!m_fader_touchstate[i] && m_now - m_fader_lasttouch[i] >= FADER_REPOS_SECONDS)
         {
-            Target target = GetTarget(CONTROL_FADER, i);
+            Target target = GetTarget(CONTROL_FADER, i, effect);
             int pos = GetTargetPos(&target);
             MoveMotor(i, pos < 0 ? unusedPos : pos);
         }
 
-        Target target = GetTarget(CONTROL_ENCODER, i);
+        Target target = GetTarget(CONTROL_ENCODER, i, effect);
         double value = 0;
         int ring = GetTargetValue(&target, &value) ? (int)(std::clamp(value, 0.0, 1.0) * 127 + 0.5) : 0;
         if (m_pan_lastpos[i] != ring)
@@ -2403,7 +2438,7 @@ void CSurf_MCULive::RunPluginStrips()
         }
 
         bool isOff = i < count && !TrackFX_GetEnabled(m_effect_track, i);
-        int lights[3] = {0, isOff ? 0x7f : 0, i == effect ? 0x7f : 0}; // solo, mute and select
+        int lights[3] = {0, isOff ? 0x7f : 0, i == effect.index ? 0x7f : 0}; // solo, mute and select
         for (int k = 0; k < 3; k++)
         {
             int light = k * STRIP_COUNT + i;
@@ -2418,7 +2453,7 @@ void CSurf_MCULive::RunPluginStrips()
 // Writes the values on the V-Pots to the second row, right after the track
 // names or when they have changed, and in plug-in mode the parameter names to
 // the first row. Text that a script wrote there stays until then.
-void CSurf_MCULive::RunStripTexts()
+void CSurf_MCULive::RunStripTexts(EffectPlace effect)
 {
     bool isStale = m_is_value_display_stale;
     if (!isStale && m_now - m_value_display_lastrun < VALUE_DISPLAY_SECONDS)
@@ -2438,7 +2473,7 @@ void CSurf_MCULive::RunStripTexts()
     char names[STRIP_COUNT][TEXT_SIZE] = {};
     for (int i = 0; i < STRIP_COUNT; i++)
     {
-        Target target = GetTarget(CONTROL_ENCODER, i);
+        Target target = GetTarget(CONTROL_ENCODER, i, effect);
         char text[VALUE_TEXT_SIZE] = "";
         GetTargetText(&target, text);
         WriteStripText(1, i, text, isStale);
@@ -3017,6 +3052,16 @@ static int GetEffectName(int device, char* textOut, int textOut_sz)
     return (int)strlen(text);
 }
 
+// The mapping that a script read last. The mapping window reads every number of one
+// plug-in all the time.
+struct ReadMapping
+{
+    char identifier[IDENTIFIER_SIZE]; // or empty
+    ParameterMapping mapping;
+};
+
+static ReadMapping g_read_mapping;
+
 static const char* defstring_GetFXMapping =
     "int\0const char*,int,int\0"
     "fxIdent,control,number\0"
@@ -3030,9 +3075,12 @@ static int GetFXMapping(const char* fxIdent, int control, int number)
         return -1;
     if (IsEqIdentifier(fxIdent))
         return -2;
-    ParameterMapping mapping = {};
-    LoadMapping(&mapping, fxIdent);
-    return GetMappedParameter(&mapping, control, number);
+    if (strcmp(g_read_mapping.identifier, fxIdent))
+    {
+        LoadMapping(&g_read_mapping.mapping, fxIdent);
+        snprintf(g_read_mapping.identifier, IDENTIFIER_SIZE, "%s", fxIdent);
+    }
+    return GetMappedParameter(&g_read_mapping.mapping, control, number);
 }
 
 static const char* defstring_GetFaderText =
@@ -3125,8 +3173,11 @@ static bool SetFXMapping(const char* fxIdent, int control, int number, int param
         return false;
     ParameterMapping mapping = {};
     LoadMapping(&mapping, fxIdent);
+    if (mapping.parameters[control][number] == parameter)
+        return true;
     mapping.parameters[control][number] = parameter;
     SaveMapping(&mapping, fxIdent);
+    g_read_mapping.identifier[0] = 0;
     for (CSurf_MCULive* mcu : g_mcu_list)
         mcu->m_is_mapping_stale = true;
     return true;

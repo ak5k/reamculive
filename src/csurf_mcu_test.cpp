@@ -968,6 +968,22 @@ TEST_F(Surface, MasterFaderReturnsToTheMasterWhenTheOutputTrackIsDeleted)
     EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
 }
 
+TEST_F(Surface, OneUnitLooksForTheOutputTrack)
+{
+    Start({"8 9 1 1 0", "0 9 0 0 0"}, 20); // the first one in REAPER is the last device
+    Track(10)->name = "mcu live";
+    TrackList_UpdateAllExternalSurfaces();
+    fakeReaper.calls = {};
+    TrackList_UpdateAllExternalSurfaces();
+    EXPECT_EQ(11, fakeReaper.calls.trackGuid) << "up to the output track, once";
+    for (int unit = 0; unit < 2; unit++)
+    {
+        Track(10)->volume = 1.;
+        Fader(unit, 8, 0);
+        EXPECT_NEAR(0.001, Track(10)->volume, 1e-6);
+    }
+}
+
 // Motors
 
 static int CountFaderMoves(const std::vector<Bytes>& messages, int fader)
@@ -2720,6 +2736,14 @@ TEST_F(PluginMode, EncodersReachBothSidesOfASwitchWithoutReportedSteps)
     EXPECT_EQ(0., Value(0, 0, 0)) << "starts from the new value";
 }
 
+TEST_F(PluginMode, AnUpdateLooksForTheEffectOnlyAFewTimes)
+{
+    StartPluginMode();
+    fakeReaper.calls = {};
+    Wait(1.); // all strips, values and names
+    EXPECT_LE(fakeReaper.calls.effectGuid, 4) << "of the shown effect, which is the first one";
+}
+
 TEST_F(PluginMode, MotorsGoToTheValueThatAPluginRoundsTo)
 {
     StartPluginMode();
@@ -3422,6 +3446,29 @@ TEST_F(MappingMode, ScriptsReadTheMappingsThatTheySet)
     EXPECT_EQ(1u, fakeReaper.savedState.size()) << "only the other plug-in is left";
 }
 
+TEST_F(MappingMode, ReadingAndRepeatingAMappingIsCheap)
+{
+    ResetFakeReaper(0);
+    api = ImportApi();
+    EXPECT_TRUE(api.setFxMapping(COMPRESSOR, FADER, 0, 4));
+    EXPECT_TRUE(api.setFxMapping(JS_COMPRESSOR, FADER, 0, 5));
+    fakeReaper.calls = {};
+    for (int number = 0; number < 64; number++) // as the mapping window does all the time
+    {
+        EXPECT_EQ(number == 0 ? 4 : -1, api.getFxMapping(COMPRESSOR, FADER, number));
+        EXPECT_EQ(-1, api.getFxMapping(COMPRESSOR, ENCODER, number));
+    }
+    EXPECT_EQ(1, fakeReaper.calls.readState);
+    EXPECT_EQ(5, api.getFxMapping(JS_COMPRESSOR, FADER, 0));
+
+    EXPECT_TRUE(api.setFxMapping(COMPRESSOR, FADER, 0, 4));
+    EXPECT_TRUE(api.setFxMapping(COMPRESSOR, FADER, 1, -1));
+    EXPECT_EQ(0, fakeReaper.calls.writeState) << "nothing has changed";
+    EXPECT_TRUE(api.setFxMapping(COMPRESSOR, FADER, 0, 6));
+    EXPECT_EQ(1, fakeReaper.calls.writeState);
+    EXPECT_EQ(6, api.getFxMapping(COMPRESSOR, FADER, 0));
+}
+
 TEST_F(MappingMode, InvalidArgumentsChangeNothing)
 {
     ResetFakeReaper(0);
@@ -4075,6 +4122,34 @@ TEST_F(EqMode, ChangingTracksShowsTheirEqAndInsertsNothing)
     EXPECT_EQ("LoShlf ", GetStripText(0, 1, 3)) << "ReaEQ on track 1";
 }
 
+TEST_F(EqMode, ATrackWithoutAnEqIsSearchedAgainOnlyAfterAChange)
+{
+    StartWithEqs();
+    FakeEffect eq = Track(0)->effects[1];
+    Button(0, EQ);
+    Button(0, 0x31);
+    Button(0, 0x31); // track 3 has an effect that is no EQ
+    Wait(1.);
+    ASSERT_EQ(-1, GetEqBand(0));
+    fakeReaper.calls = {};
+    for (int i = 0; i < 5; i++)
+        Fader(0, 0, i);
+    EXPECT_EQ(0, fakeReaper.calls.effectIdentifier);
+
+    FakeEffect other = Track(2)->effects[0];
+    Track(2)->effects[0] = eq; // replaced, so the number of effects is the same
+    units[0]->Extended(CSURF_EXT_SETFXCHANGE, GetFakeTrack(2), nullptr, nullptr);
+    Wait(1.);
+    EXPECT_EQ(1, GetEqBand(0));
+
+    Track(2)->effects[0] = other;
+    Wait(1.);
+    ASSERT_EQ(-1, GetEqBand(0));
+    Track(2)->effects.push_back(eq);
+    Wait(1.);
+    EXPECT_EQ(1, GetEqBand(0)) << "REAPER tells nothing about some changes";
+}
+
 TEST_F(EqMode, PluginModeStartsWithTheFirstEffectAlsoWhenAnEqWasShown)
 {
     StartWithEqs();
@@ -4603,6 +4678,17 @@ TEST_F(FocusMode, OnlyPluginModeFollows)
     Click(1, 0);
     EXPECT_EQ("", GetEffectName(1));
     EXPECT_EQ(1, GetMode(1));
+}
+
+TEST_F(FocusMode, OtherModesAskOnceInEachUpdate)
+{
+    StartOneUnit();
+    AddEffects();
+    fakeReaper.calls = {};
+    for (int i = 0; i < 20; i++)
+        fakeReaper.pendingInput[0].push_back({0xe0, 0x00, (unsigned char)i});
+    Run();
+    EXPECT_LE(fakeReaper.calls.focusedEffect, 1);
 }
 
 TEST_F(FocusMode, StartsWithTheEffectThatIsOpenOnTheTrack)
