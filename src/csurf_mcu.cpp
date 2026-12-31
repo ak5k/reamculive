@@ -694,6 +694,7 @@ public:
     int m_motor_delay_ms;
     std::unique_ptr<ThreadedMidiOutput> m_midiout;
     bool m_is_output_lost = false; // the unit was so far behind that a message was dropped
+    bool m_is_display_known = true; // false when a script sent SysEx, which can write the display, too
     midi_Input* m_midiin = nullptr;
     std::unique_ptr<MidiInbox> m_inbox; // for scripts
 
@@ -1154,6 +1155,18 @@ public:
         Send(0xb0, 0x40 + 10, '0' + (offset + 1) % 10);
     }
 
+    // Whether the unit shows the text already, padded with spaces to `pad` characters.
+    bool IsOnDisplay(int pos, const char* text, int pad) const
+    {
+        if (m_is_output_lost || !m_is_display_known || !text || pos < 0 || pos >= DISPLAY_SIZE)
+            return false;
+        pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
+        char padded[DISPLAY_SIZE];
+        memset(padded, ' ', sizeof(padded));
+        CopyDisplayText(padded, text, pad);
+        return !memcmp(m_display + pos, padded, pad);
+    }
+
     // Writes the text, padded with spaces to `pad` characters.
     void UpdateMackieDisplay(int pos, const char* text, int pad)
     {
@@ -1189,6 +1202,7 @@ public:
         m_mackie_modifiers = 0;
         m_mackie_arrow_states = 0;
         UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
+        m_is_display_known = true;
         SendEverything();
     }
 
@@ -3303,7 +3317,7 @@ static const char* defstring_SetDisplay =
 static void SetDisplay(int device, int pos, const char* message, int pad)
 {
     CSurf_MCULive* mcu = GetSurface(device);
-    if (mcu)
+    if (mcu && !mcu->IsOnDisplay(pos, message, pad)) // a script can write the same text on every cycle
         mcu->UpdateMackieDisplay(pos, message, pad);
 }
 
@@ -3781,6 +3795,8 @@ SendMIDIMessage(int device, int status, int data1, int data2, const char* msgInO
         return -1;
     if ((message[0] & 0xf0) == 0xe0)
         mcu->m_known_pos[message[0] & 0x0f] = -1; // as in SetFaderValue
+    if (message[0] == 0xf0)
+        mcu->m_is_display_known = false;
     return mcu->m_midiout->SendBytes(message, size) ? size : 0;
 }
 

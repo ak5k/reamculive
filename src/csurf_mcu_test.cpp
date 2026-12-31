@@ -621,6 +621,52 @@ TEST_F(Surface, DisplayTextStaysOnTheDisplay)
     EXPECT_EQ(std::vector<Bytes>(), TakeOutput(0));
 }
 
+// A script can write the display on every cycle.
+TEST_F(Surface, UnchangedDisplayTextIsNotSentAgain)
+{
+    StartOneUnit();
+    api.setDisplay(0, 0, "Hello", 7);
+    EXPECT_EQ("Hello  ", LastText(TakeOutput(0), 0));
+    api.setDisplay(0, 0, "Hello", 7);
+    EXPECT_EQ(std::vector<Bytes>(), TakeOutput(0));
+    api.setDisplay(0, 0, "Hello", 3);
+    EXPECT_EQ(std::vector<Bytes>(), TakeOutput(0)) << "a part of what is there";
+    api.setDisplay(0, 0, "Help", 7);
+    EXPECT_EQ("Help   ", LastText(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, DisplayTextIsSentAgainWhenTheUnitMayShowSomethingElse)
+{
+    StartOneUnit();
+    api.setDisplay(0, 0, "Hello", 7);
+    TakeOutput(0);
+    Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7}); // the unit was turned on
+    Run();
+    TakeOutput(0);
+    api.setDisplay(0, 0, "Hello", 7);
+    EXPECT_EQ("Hello  ", LastText(TakeOutput(0), 0));
+
+    const char message[] = "\xf0\x01\xf7"; // the script can write the display with any SysEx message
+    api.sendMidiMessage(0, 0, 0, 0, message, sizeof(message));
+    TakeOutput(0);
+    api.setDisplay(0, 0, "Hello", 7);
+    EXPECT_EQ("Hello  ", LastText(TakeOutput(0), 0));
+}
+
+TEST_F(Surface, DisplayTextIsSentAgainAfterItWasDropped)
+{
+    StartOneUnit();
+    api.setDefault(0, false);
+    TakeOutput(0);
+    SetFakeWireStuck(0, true);
+    for (int i = 0; i < 1000; i++)
+        api.setDisplay(0, 0, i % 2 ? "Hello" : "Bye", 7);
+    SetFakeWireStuck(0, false);
+    TakeOutput(0);
+    api.setDisplay(0, 0, "Hello", 7);
+    EXPECT_EQ("Hello  ", LastText(TakeOutput(0), 0));
+}
+
 TEST_F(Surface, WorksWithoutAnOutputDevice)
 {
     StartWithoutOutput(8);
