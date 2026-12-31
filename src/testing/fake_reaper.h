@@ -89,6 +89,7 @@ struct FakeWire
     std::condition_variable changed;
     std::vector<Bytes> messages;
     bool isClosed = false;
+    bool isStuck = false; // the device takes nothing until this ends
 };
 
 struct FakeReaper
@@ -138,6 +139,8 @@ void RestartFakeReaper();
 void ClickFakeEffect(int track, int effect);        // in its own window, which opens when it is closed
 void ClickFakeEffectInChain(int track, int effect); // in the chain window
 void ClickFakeArrangeView();
+
+void SetFakeWireStuck(int device, bool isStuck);
 
 // Between 0 and 1, as the surface sees it
 double GetNormalized(const FakeParameter& parameter);

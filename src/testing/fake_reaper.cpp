@@ -123,7 +123,8 @@ struct FakeOutput : midi_Output
     void Add(const Bytes& bytes)
     {
         ALLOW_BLOCKING
-        std::lock_guard<std::mutex> lock(wire->mutex);
+        std::unique_lock<std::mutex> lock(wire->mutex);
+        wire->changed.wait(lock, [this] { return !wire->isStuck; });
         wire->messages.push_back(bytes);
         wire->changed.notify_all();
     }
@@ -1212,6 +1213,14 @@ void ClickFakeEffectInChain(int track, int effect)
 void ClickFakeArrangeView()
 {
     fakeReaper.focus.isFocused = false;
+}
+
+void SetFakeWireStuck(int device, bool isStuck)
+{
+    FakeWire* wire = fakeReaper.wires[device].get();
+    std::lock_guard<std::mutex> lock(wire->mutex);
+    wire->isStuck = isStuck;
+    wire->changed.notify_all();
 }
 
 static void CallRun(IReaperControlSurface* surface) noexcept REALTIME

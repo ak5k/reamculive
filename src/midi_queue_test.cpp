@@ -53,6 +53,28 @@ TEST(MidiQueue, RefusesNewMessagesWhenFullAndKeepsTheOldOnes)
     EXPECT_EQ(0, PopMidi(queue.get(), popped));
 }
 
+TEST(MidiQueue, AFullQueueOfTextsIsSentInAFewSeconds)
+{
+    // REAPER waits for it when it quits, with 5 ms between two texts.
+    std::unique_ptr<MidiQueue> queue(new MidiQueue());
+    unsigned char text[15] = {0xf0, 0x00, 0x00, 0x66, 0x14, 0x12}; // of one strip
+    int count = 0;
+    while (PushMidi(queue.get(), text, sizeof(text)))
+        count++;
+    EXPECT_LE(count * 0.005, 3.);
+}
+
+TEST(MidiQueue, KnowsWhetherThereIsRoom)
+{
+    std::unique_ptr<MidiQueue> queue(new MidiQueue());
+    EXPECT_EQ(MIDI_QUEUE_SIZE, GetMidiQueueRoom(queue.get()));
+    unsigned char message[3] = {0x90, 0, 0};
+    PushMidi(queue.get(), message, 3);
+    EXPECT_EQ(MIDI_QUEUE_SIZE - 5, GetMidiQueueRoom(queue.get()));
+    PopMidi(queue.get(), message);
+    EXPECT_EQ(MIDI_QUEUE_SIZE, GetMidiQueueRoom(queue.get()));
+}
+
 TEST(MidiQueue, HandsMessagesToAnotherThread)
 {
     std::unique_ptr<MidiQueue> queue(new MidiQueue());

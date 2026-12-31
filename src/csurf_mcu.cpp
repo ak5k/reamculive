@@ -595,6 +595,7 @@ public:
     int m_cfg_flags; // CONFIG_FLAG_FADER_TOUCH_MODE etc
     int m_motor_delay_ms;
     std::unique_ptr<ThreadedMidiOutput> m_midiout;
+    bool m_is_output_lost = false; // the unit was so far behind that a message was dropped
     midi_Input* m_midiin = nullptr;
     std::unique_ptr<MidiInbox> m_inbox; // for scripts
 
@@ -608,7 +609,7 @@ public:
     int m_mackie_lasttime_mode = -1;
     int m_mackie_modifiers = 0;
     int m_mackie_arrow_states = 0;
-    int m_last_miscstate = 0; // &1=metronome
+    int m_last_miscstate = -1; // &1=metronome, or -1
 
     int m_button_map[BUTTON_COUNT] = {};
     int m_button_remap[BUTTON_COUNT] = {};
@@ -824,19 +825,27 @@ public:
         return !(m_cfg_flags & CONFIG_FLAG_MOTORS_OFF);
     }
 
-    void SendFader(int fader, int value)
+    // The functions that send return false when the message is dropped.
+    bool Send(int status, int data1, int data2)
     {
-        m_midiout->Send(0xe0 + fader, value & 0x7f, (value >> 7) & 0x7f);
+        bool isSent = m_midiout->Send(status, data1, data2);
+        m_is_output_lost = m_is_output_lost || !isSent;
+        return isSent;
     }
 
-    void SendEncoder(int encoder, int value)
+    bool SendFader(int fader, int value)
     {
-        m_midiout->Send(0xb0, 0x30 + encoder, 1 + ((value * 11) >> 7));
+        return Send(0xe0 + fader, value & 0x7f, (value >> 7) & 0x7f);
     }
 
-    void SendButton(int button, int value)
+    bool SendEncoder(int encoder, int value)
     {
-        m_midiout->Send(0x90, button, value);
+        return Send(0xb0, 0x30 + encoder, 1 + ((value * 11) >> 7));
+    }
+
+    bool SendButton(int button, int value)
+    {
+        return Send(0x90, button, value);
     }
 
     void SendSysex(const unsigned char* data, int size)
@@ -844,20 +853,21 @@ public:
         unsigned char message[DISPLAY_SIZE + 16] = {0xf0, 0x00, 0x00, 0x66, (unsigned char)(m_is_mcuex ? 0x15 : 0x14)};
         memcpy(message + 5, data, size);
         message[5 + size] = 0xf7;
-        m_midiout->SendBytes(message, 6 + size);
+        if (!m_midiout->SendBytes(message, 6 + size))
+            m_is_output_lost = true;
     }
 
     void SetMeterMode(int strip)
     {
         unsigned char data[] = {0x20, (unsigned char)strip, 0x03};
         SendSysex(data, sizeof(data));
-        m_midiout->Send(0xd0, (strip << 4) | 0xf, 0);
+        Send(0xd0, (strip << 4) | 0xf, 0);
     }
 
     void SendBankNumber(int offset)
     {
-        m_midiout->Send(0xb0, 0x40 + 11, '0' + (offset + 1) / 10 % 10);
-        m_midiout->Send(0xb0, 0x40 + 10, '0' + (offset + 1) % 10);
+        Send(0xb0, 0x40 + 11, '0' + (offset + 1) / 10 % 10);
+        Send(0xb0, 0x40 + 10, '0' + (offset + 1) % 10);
     }
 
     // Writes the text, padded with spaces to `pad` characters.
@@ -892,12 +902,19 @@ public:
         memset(m_fader_lasttouch, 0, sizeof(m_fader_lasttouch));
         memset(m_known_pos, 0xff, sizeof(m_known_pos));
         memset(m_pan_lasttouch, 0, sizeof(m_pan_lasttouch));
-        m_mackie_lasttime_mode = -1;
         m_mackie_modifiers = 0;
         m_mackie_arrow_states = 0;
-        m_last_miscstate = 0;
-        ResetCachedVolPanStates();
         UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
+        SendEverything();
+    }
+
+    // Sends all that the unit shows, together with a refresh, for when it can show
+    // something else than what was sent last.
+    void SendEverything()
+    {
+        ResetCachedVolPanStates();
+        m_mackie_lasttime_mode = -1;
+        m_last_miscstate = -1;
         m_is_value_display_stale = true;
 
         if (!m_midiout)
@@ -1813,7 +1830,7 @@ public:
             SendButton(button, 0);
         SendButton(0x73, 0); // rude solo light
         for (int i = 0; i < STRIP_COUNT; i++)
-            m_midiout->Send(0xb0, 0x30 + i, 0);
+            Send(0xb0, 0x30 + i, 0);
         UpdateMackieDisplay(0, "", DISPLAY_SIZE);
     }
 
@@ -1891,6 +1908,13 @@ public:
                 ResetCachedVolPanStates();
                 g_is_refresh_needed = true;
             }
+        }
+
+        if (m_is_output_lost && m_is_default && m_midiout && m_midiout->HasRoom())
+        {
+            m_is_output_lost = false;
+            SendEverything();
+            g_is_refresh_needed = true;
         }
 
         if (g_is_refresh_needed)
@@ -2272,9 +2296,9 @@ public:
         m_meter_time[strip] = now;
     }
 
-    void SendMeter(int strip, int level)
+    bool SendMeter(int strip, int level)
     {
-        m_midiout->Send(0xd0, strip << 4 | level, 0);
+        return Send(0xd0, strip << 4 | level, 0);
     }
 };
 
@@ -2533,7 +2557,7 @@ void CSurf_MCULive::RunTimeDisplay()
         int idx = (int)sizeof(bla) - x - 1;
         if (bla[idx] != m_mackie_lasttime[idx] || force)
         {
-            m_midiout->Send(0xB0, 0x40 + x, bla[idx]);
+            Send(0xB0, 0x40 + x, bla[idx]);
             m_mackie_lasttime[idx] = bla[idx];
         }
     }
@@ -2873,11 +2897,9 @@ static void SetDefault(int device, bool isSet)
     bool isBack = isSet && !mcu->m_is_default;
     mcu->m_is_default = isSet;
     memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due));
-    mcu->UpdateModeLeds();
     if (isBack) // the script may have changed anything
     {
-        mcu->ResetCachedVolPanStates();
-        mcu->ResetPage();
+        mcu->SendEverything();
         g_is_refresh_needed = true;
     }
 }
@@ -2934,8 +2956,7 @@ static int SetButtonValue(int device, int button, int value)
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
     if (!mcu || !IsInRange(button, MIDI_DATA_COUNT) || !IsInRange(value, MIDI_DATA_COUNT))
         return -1;
-    mcu->SendButton(button, value);
-    return value;
+    return mcu->SendButton(button, value) ? value : -1;
 }
 
 static const char* defstring_GetEffectName =
@@ -3103,7 +3124,8 @@ static int SetFaderValue(int device, int faderIdx, double val, int type)
     else
         return -1;
 
-    mcu->SendFader(faderIdx, newVal);
+    if (!mcu->SendFader(faderIdx, newVal))
+        return -1;
     mcu->m_known_pos[faderIdx] = -1; // the unit may have no motors
     return newVal;
 }
@@ -3130,8 +3152,7 @@ static int SetEncoderValue(int device, int encIdx, double val, int type)
     else
         return -1;
 
-    mcu->SendEncoder(encIdx, newVal);
-    return newVal;
+    return mcu->SendEncoder(encIdx, newVal) ? newVal : -1;
 }
 
 static const char* defstring_SetMeterValue =
@@ -3153,8 +3174,7 @@ static int SetMeterValue(int device, int meterIdx, double val, int type)
         mcu->m_meter_db[meterIdx] = std::max(mcu->m_meter_db[meterIdx], VAL2DB(val));
         level = dbToMeterLevel(mcu->m_meter_db[meterIdx]);
     }
-    mcu->SendMeter(meterIdx, level);
-    return level;
+    return mcu->SendMeter(meterIdx, level) ? level : -1;
 }
 
 static const char* defstring_Reset =

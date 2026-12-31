@@ -4,15 +4,21 @@
 
 #define SIZE_BYTES 2 // stored in front of each message
 
+int GetMidiQueueRoom(const MidiQueue* queue)
+{
+    unsigned int position = queue->writePosition.load(std::memory_order_relaxed);
+    return MIDI_QUEUE_SIZE - (int)(position - queue->readPosition.load(std::memory_order_acquire));
+}
+
 bool PushMidi(MidiQueue* queue, const unsigned char* message, int size)
 {
     if (size < 1 || size > MIDI_MESSAGE_MAX_SIZE)
         return false;
 
-    unsigned int position = queue->writePosition.load(std::memory_order_relaxed);
-    unsigned int used = position - queue->readPosition.load(std::memory_order_acquire);
-    if (used + SIZE_BYTES + size > MIDI_QUEUE_SIZE)
+    if (SIZE_BYTES + size > GetMidiQueueRoom(queue))
         return false;
+
+    unsigned int position = queue->writePosition.load(std::memory_order_relaxed);
 
     queue->bytes[position++ % MIDI_QUEUE_SIZE] = size & 0xff;
     queue->bytes[position++ % MIDI_QUEUE_SIZE] = size >> 8;

@@ -50,6 +50,11 @@ bool ThreadedMidiOutput::SendBytes(const unsigned char* message, int size)
     return true;
 }
 
+bool ThreadedMidiOutput::HasRoom() const
+{
+    return GetMidiQueueRoom(&queue) >= MIDI_QUEUE_SIZE / 2;
+}
+
 void ThreadedMidiOutput::SendQueued()
 {
     using Clock = std::chrono::steady_clock;

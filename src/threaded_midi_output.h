@@ -13,8 +13,8 @@ class midi_Output;
 // wait. Mackie units lose data that follows a SysEx message too closely, so the
 // thread leaves a gap around those.
 //
-// Only one thread may call Send(). REAPER calls the surfaces and the ReaScript
-// functions from its main thread.
+// Only one thread may call the functions. REAPER calls the surfaces and the
+// ReaScript functions from its main thread.
 class ThreadedMidiOutput
 {
 public:
@@ -30,6 +30,10 @@ public:
     // full.
     bool Send(int status, int data1, int data2);
     bool SendBytes(const unsigned char* message, int size);
+
+    // Whether at least half of the queue is free, which is enough for everything
+    // that a unit shows.
+    bool HasRoom() const;
 
 private:
     ThreadedMidiOutput() = default;

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <math.h>
 #include <string.h>
+#include <thread>
 
 #include <reaper_plugin_functions.h>
 
@@ -177,7 +178,8 @@ protected:
     std::vector<Bytes> TakeOutput(int unit)
     {
         const Bytes marker = {0x90, 0x7f, 0x55};
-        api.setButtonValue(unit, 0x7f, 0x55);
+        while (api.setButtonValue(unit, 0x7f, 0x55) == -1) // the queue is full
+            std::this_thread::yield();
         FakeWire* wire = fakeReaper.wires[unit].get();
         std::unique_lock<std::mutex> lock(wire->mutex);
         bool isDone = wire->changed.wait_for(
@@ -1489,6 +1491,66 @@ TEST_F(Surface, FaderTextWithAMarkLeavesRoomBetweenTheStrips)
         Track(0)->volume = pow(10., cases[i].db / 20.);
         EXPECT_EQ(cases[i].text, GetFaderText(0, 0));
     }
+}
+
+// A unit that is slower than what it gets
+
+TEST_F(Surface, AFullRefreshFitsWhenTheUnitIsBehind)
+{
+    StartOneUnit(4); // the empty strips need the most messages
+    SetFakeWireStuck(0, true);
+    for (int i = 0; i < 3; i++)
+    {
+        api.reset(0);
+        Button(0, i % 2); // another page
+    }
+    const std::string sysex = "\xf0" + std::string(1022, 'x') + "\xf7"; // the longest message of a script
+    EXPECT_EQ(1024, api.sendMidiMessage(0, 0, 0, 0, sysex.data(), (int)sysex.size()));
+    SetFakeWireStuck(0, false);
+}
+
+TEST_F(Surface, WhatDidNotFitIsSentLater)
+{
+    StartOneUnit();
+    SetFakeWireStuck(0, true);
+    for (int i = 0; i < 100000 && api.setButtonValue(0, 0x65, 1) == 1; i++)
+        ;
+    EXPECT_EQ(-1, api.setButtonValue(0, 0x65, 1));
+    EXPECT_EQ(-1, api.setFaderValue(0, 0, 1., 0));
+    EXPECT_EQ(-1, api.setEncoderValue(0, 0, 1., 0));
+    EXPECT_EQ(-1, api.setMeterValue(0, 0, 1., 0));
+    EXPECT_EQ(0, api.sendMidiMessage(0, 0x90, 0x65, 1, nullptr, 0));
+
+    Track(0)->volume = 0.001;
+    Track(1)->pan = -1.;
+    Track(2)->isMuted = true;
+    Track(3)->name = "Bass";
+    TrackList_UpdateAllExternalSurfaces();
+    for (int i = 0; i < 10; i++)
+    {
+        fakeReaper.now += 0.5;
+        Run();
+    }
+
+    SetFakeWireStuck(0, false);
+    TakeOutput(0);
+    for (int i = 0; i < 2; i++)
+    {
+        fakeReaper.now += 0.5;
+        Run();
+    }
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastFader(messages, 0));
+    EXPECT_EQ(1, LastValue(messages, 0xb0, 0x31));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x12));
+    EXPECT_EQ("Bass   ", LastText(messages, 21));
+    EXPECT_EQ("100L   ", LastText(messages, 63));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x00)) << "the page";
+    EXPECT_EQ(1, LastValue(messages, 0x90, 0x28)) << "the mode";
+
+    fakeReaper.now += 0.5;
+    Run();
+    EXPECT_EQ(-1, LastFader(TakeOutput(0), 0)) << "only once";
 }
 
 // Display
