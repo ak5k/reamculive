@@ -5694,7 +5694,9 @@ TEST_P(LastTouchedRows, OnlyOneMasterFaderControlsTheParameter)
     Wait(1.);
     EXPECT_EQ("", MasterName(row.parameter));
     if (row.master >= 0)
+    {
         EXPECT_EQ(0, LastFader(TakeOutput(row.parameter), 8)) << "down";
+    }
 }
 
 TEST_F(LastTouched, OnlyTheSettingOfItsOwnUnitCounts)
