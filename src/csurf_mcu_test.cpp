@@ -2339,8 +2339,6 @@ TEST_F(Surface, TransportButtonsHaveLiveFunctions)
     AddSend(0, 20, 0.5);
     Track(20)->isSelected = true;
 
-    Button(0, 0x5e);
-    EXPECT_EQ(std::vector<int>{1134}, fakeReaper.commands) << "tap tempo";
     Button(0, 0x55);
     Fader(0, 0, 0);
     EXPECT_NEAR(0.001, Track(8)->volume, 1e-6) << "bank right";
@@ -2360,20 +2358,23 @@ TEST_F(Surface, TransportButtonsHaveLiveFunctions)
     EXPECT_NEAR(0.001, Track(0)->volume, 1e-6) << "back to tracks";
 }
 
-TEST_F(Surface, TransportButtonsAreNotPassedToActions)
+TEST_F(Surface, OnlyTransportButtonsWithoutAFunctionArePassedToActions)
 {
     StartOneUnit();
-    const int buttons[] = {0x54, 0x55, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f};
+    const int buttons[] = {0x54, 0x55, 0x5b, 0x5c, 0x5d, 0x5f};
     for (int button : buttons)
         Button(0, button);
     EXPECT_EQ(std::vector<Bytes>(), fakeReaper.actionEvents);
     Button(0, 0x56); // cycle
+    Button(0, 0x5e); // play
     EXPECT_EQ(
         (std::vector<Bytes>{
-            {0xbf, 0x56, 0}
+            {0xbf, 0x56, 0},
+            {0xbf, 0x5e, 0}
     }),
         fakeReaper.actionEvents
     );
+    EXPECT_EQ(std::vector<int>(), fakeReaper.commands);
 }
 
 TEST_F(Surface, TransportLightsFollowTheModeAndFlip)

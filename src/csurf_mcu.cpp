@@ -2003,8 +2003,6 @@ public:
             OnBankChannel(button & 1);
         else if (button == 0x32 || button == 0x5d) // flip and stop
             OnFlip();
-        else if (button == 0x5e)
-            Main_OnCommand(1134, 0); // play : tap tempo
         else if (button >= 0x60 && button <= 0x63)
             SetBit(&m_mackie_arrow_states, button - 0x60, isPressed);
     }
@@ -2060,8 +2058,8 @@ public:
         memset(&m_mapping, 0xff, sizeof(m_mapping));
         for (int i = 0; i < BUTTON_COUNT; i++)
         {
-            // Marker, nudge, and rewind to record, which are for live functions
-            bool isReserved = i == 0x54 || i == 0x55 || (i >= 0x5b && i <= 0x5f);
+            // Marker, nudge, rewind, forward, stop and record, which are for live functions
+            bool isReserved = i == 0x54 || i == 0x55 || (i >= 0x5b && i <= 0x5d) || i == 0x5f;
             m_buttons_passthrough[i] = i > 0x32 && !isReserved;
             m_press_only_buttons[i] = true;
         }
@@ -3129,8 +3127,8 @@ static const char* defstring_Map =
     "tracks\". " //
     "Or remap button to another button if your MCU button layout doesnt play "
     "nicely with default MCULive mappings. "
-    "By default 0x00 .. 0x29, 0x2b, 0x2c, 0x2e .. 0x32, 0x54, 0x55 and 0x5b .. "
-    "0x5f are in use. A command "
+    "By default 0x00 .. 0x29, 0x2b, 0x2c, 0x2e .. 0x32, 0x54, 0x55, 0x5b .. "
+    "0x5d and 0x5f are in use. A command "
     "replaces the default function of a button, and command 0 brings it back. "
     "Button numbers are second column (prefixed with 0x) e.g. '90 5e' 0x5e for "
     "'transport : play', roughly. \n"
@@ -3259,8 +3257,8 @@ static const char* defstring_SetButtonPassthrough =
     "device,button,isSet\0"
     "Set button as MIDI passthrough, which can trigger actions in REAPER's "
     "action "
-    "list. By default buttons from 0x33 are set, except 0x54, 0x55 and 0x5b .. "
-    "0x5f. A command from MCULive_Map takes "
+    "list. By default buttons from 0x33 are set, except 0x54, 0x55, 0x5b .. "
+    "0x5d and 0x5f. A command from MCULive_Map takes "
     "priority.";
 
 static int SetButtonPassthrough(int device, int button, bool isSet)

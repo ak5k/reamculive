@@ -44,14 +44,13 @@
 | Bank and Channel left, right | Move by all the faders |
 | Marker, Nudge | Bank left, right |
 | Flip, Stop | Swap faders and V-Pots, also for sends |
-| Play | Tap tempo |
 | EQ, Record | Faders and V-Pots control the first [EQ](#eqs) of the track, or insert one; press again for the tracks |
 
-The transport buttons have these functions because small units often lack the other ones. The Rewind light shows that sends are on, the Forward light shows plug-in mode, the Stop light shows flip, and the Record light shows that the effect is an EQ. No light shows whether REAPER plays or records.
+Rewind, Forward, Stop and Record have these functions because small units often lack the other ones. The Rewind light shows that sends are on, the Forward light shows plug-in mode, the Stop light shows flip, and the Record light shows that the effect is an EQ. No light shows whether REAPER plays or records.
 
-Pushing a V-Pot does nothing, except in plug-in mode. All other buttons are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, the arrow buttons scroll.
+Pushing a V-Pot does nothing, except in plug-in mode. All other buttons, such as Play, are passed to REAPER's action list as MIDI, where you can assign them. When a script turns that off with `MCULive_SetButtonPassthrough`, the arrow buttons scroll.
 
-To assign an action to a button with a function, such as Play, a script can pass it to the action list with `MCULive_SetButtonPassthrough`, or give it a command with `MCULive_Map`.
+To assign an action to a button with a function, such as Stop, a script can pass it to the action list with `MCULive_SetButtonPassthrough`, or give it a command with `MCULive_Map`.
 
 ### Master fader
 

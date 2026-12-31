@@ -66,7 +66,7 @@ Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-conten
 | Rewind | `0x5b` | Send | Sends mode is on |
 | Forward | `0x5c` | Plug-in | Plug-in mode is on |
 | Stop | `0x5d` | Flip | Flip is on |
-| Play | `0x5e` | Tap tempo | Off |
+| Play | `0x5e` | None; passed to the action list | Off |
 | Record | `0x5f` | EQ | The shown effect is an EQ |
 | Marker | `0x54` | Bank left | Off |
 | Nudge | `0x55` | Bank right | Off |
@@ -74,7 +74,7 @@ Sources: the manuals of the [X-Touch Compact](https://www.kunzmedia.ch/wp-conten
 - Marker and Nudge are for the X-Touch Mini, the only unit above without Bank buttons. Cycle `0x56` stays as it is.
 - The dedicated buttons of a full MCU keep working.
 - The lights no longer show REAPER's play state.
-- By default these buttons are no longer passed to the action list. `MCULive_SetButtonPassthrough` and `MCULive_Map` still override them, so handle them as default functions and not as remaps, which are applied first.
+- By default these buttons, except Play, are no longer passed to the action list. `MCULive_SetButtonPassthrough` and `MCULive_Map` still override them, so handle them as default functions and not as remaps, which are applied first.
 - The jog wheel does not change.
 - Flip also works in Sends mode on a single unit: send levels on the V-Pots and send pans on the faders. It stays on when the mode changes.
 - This is a breaking change: actions assigned to these buttons stop working.
