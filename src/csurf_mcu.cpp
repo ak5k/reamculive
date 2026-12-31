@@ -198,9 +198,9 @@ static FocusedEffect g_focus = {}; // as last seen
 // makes them only in Run() and when it is deleted, so another answer after that is its
 // own. All this is kept up to date only while a master fader can control a parameter.
 static bool g_is_reading_touch = false;
-static TouchedParameter g_answer = {};     // when the current Run() started
-static TouchedParameter g_own_answer = {}; // after the last change by a unit
-static TouchedParameter g_last_touch = {}; // in the effect that plug-in mode showed then
+static TouchedParameter g_reported_touch = {}; // by REAPER, when the current Run() started
+static TouchedParameter g_ignored_touch = {};  // doesn't count, as a unit made it or nobody knows who did
+static TouchedParameter g_last_touch = {};     // by the user, in the effect that plug-in mode showed then
 
 // Set to have the next Run() update all surfaces once, however many changes
 // asked for it.
@@ -534,21 +534,21 @@ static TouchedParameter GetTouchedParameter()
     return touched;
 }
 
+static bool IsSameEffect(MediaTrack* trackA, const GUID* guidA, MediaTrack* trackB, const GUID* guidB)
+{
+    return trackA == trackB && !memcmp(guidA, guidB, sizeof(GUID));
+}
+
 static bool IsSameParameter(const TouchedParameter* a, const TouchedParameter* b)
 {
-    return a->track == b->track && a->parameter == b->parameter && !memcmp(&a->guid, &b->guid, sizeof(GUID));
+    return a->parameter == b->parameter && IsSameEffect(a->track, &a->guid, b->track, &b->guid);
 }
 
 // REAPER calls the bypass touched after a click on it, and again after loading a preset.
 // An effect that is offline doesn't tell which parameter it is.
 static bool IsBypass(MediaTrack* track, int effect, int parameter)
 {
-    return TrackFX_GetParamFromIdent && TrackFX_GetParamFromIdent(track, effect, ":bypass") == parameter;
-}
-
-static bool IsSameEffect(const FocusedEffect* effect, MediaTrack* track, const GUID* guid)
-{
-    return effect->track == track && !memcmp(&effect->guid, guid, sizeof(GUID));
+    return TrackFX_GetParamFromIdent(track, effect, ":bypass") == parameter;
 }
 
 static bool IsPan(int targetType)
@@ -847,11 +847,13 @@ public:
         g_is_reading_touch = FindParameterUnit() != nullptr;
         if (!g_is_reading_touch)
             return;
-        g_answer = GetTouchedParameter();
+        g_reported_touch = GetTouchedParameter();
         if (!wasReading)
-            g_own_answer = g_answer; // nobody knows who made it
-        else if (g_answer.project == g_own_answer.project && !IsSameParameter(&g_answer, &g_own_answer))
-            g_own_answer = {}; // the user has touched something else, so this one counts next time
+            g_ignored_touch = g_reported_touch; // nobody knows who made it
+        else if (
+            g_reported_touch.project == g_ignored_touch.project && !IsSameParameter(&g_reported_touch, &g_ignored_touch)
+        )
+            g_ignored_touch = {}; // the user has touched something else, so this one counts next time
     }
 
     static void MarkOwnTouch()
@@ -859,15 +861,13 @@ public:
         if (!FindParameterUnit())
             return;
         TouchedParameter answer = GetTouchedParameter();
-        if (answer.track && !IsSameParameter(&answer, &g_answer))
-            g_own_answer = answer;
+        if (answer.track && !IsSameParameter(&answer, &g_reported_touch))
+            g_ignored_touch = answer;
     }
 
-    bool IsShowing(const TouchedParameter* touched) const
+    bool IsShowing(MediaTrack* track, const GUID* guid) const
     {
-        return touched->track
-            && touched->track == m_effect_track
-            && !memcmp(&touched->guid, &m_effect_guid, sizeof(GUID));
+        return track && IsSameEffect(track, guid, m_effect_track, &m_effect_guid);
     }
 
     // Only touches in the effect that plug-in mode shows count. Others can report some by
@@ -877,24 +877,26 @@ public:
         CSurf_MCULive* unit = FindParameterUnit();
         const CSurf_MCULive* mcu = unit ? unit->FindPluginUnit() : nullptr;
         if (!mcu
-            || !mcu->IsShowing(&g_answer)
-            || IsSameParameter(&g_answer, &g_last_touch)
-            || IsSameParameter(&g_answer, &g_own_answer))
+            || !mcu->IsShowing(g_reported_touch.track, &g_reported_touch.guid)
+            || IsSameParameter(&g_reported_touch, &g_last_touch)
+            || IsSameParameter(&g_reported_touch, &g_ignored_touch))
             return;
         EffectPlace effect = mcu->FindShownEffect();
-        if (effect.parameterCount > 0 && !IsBypass(g_answer.track, effect.index, g_answer.parameter))
-            g_last_touch = g_answer;
+        if (effect.parameterCount > 0 && !IsBypass(g_reported_touch.track, effect.index, g_reported_touch.parameter))
+            g_last_touch = g_reported_touch;
     }
 
     // Whether the last touch is in the shown effect, and that has the parameter now
     bool HasLastTouch()
     {
         const CSurf_MCULive* mcu = FindPluginUnit();
-        return mcu && mcu->IsShowing(&g_last_touch) && g_last_touch.parameter < mcu->FindShownEffect().parameterCount;
+        return mcu
+            && mcu->IsShowing(g_last_touch.track, &g_last_touch.guid)
+            && g_last_touch.parameter < mcu->FindShownEffect().parameterCount;
     }
 
-    // The one place that decides what the master fader controls. While it is held, it
-    // keeps what it controls, so that the volume can't jump.
+    // Decides what the master fader controls. While it is held, it keeps what it
+    // controls, so that the volume can't jump.
     void UpdateMasterFader()
     {
         if (!m_is_default)
@@ -1374,7 +1376,7 @@ public:
         TouchedParameter held = {track, nullptr, *guid, parameter};
         if (m_master_move.isHeld && IsSameParameter(&held, &m_master_parameter))
             return true;
-        if (m_effect_track != track || memcmp(&m_effect_guid, guid, sizeof(GUID)))
+        if (!IsShowing(track, guid))
             return false;
         for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
             for (int strip = 0; strip < STRIP_COUNT; strip++)
@@ -1436,15 +1438,16 @@ public:
     {
         FocusedEffect last = g_focus;
         g_focus = GetFocusedEffect();
-        if (!g_focus.isFocused || (last.isFocused && IsSameEffect(&last, g_focus.track, &g_focus.guid)))
+        if (!g_focus.isFocused
+            || (last.isFocused && IsSameEffect(last.track, &last.guid, g_focus.track, &g_focus.guid)))
             return;
         bool isShown = false;
         for (const CSurf_MCULive* mcu : g_mcu_list)
-            isShown = isShown || IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid);
+            isShown = isShown || mcu->IsShowing(g_focus.track, &g_focus.guid);
         for (CSurf_MCULive* mcu : g_mcu_list)
             if (!isShown)
                 mcu->m_next_effect = g_focus;
-            else if (IsSameEffect(&g_focus, mcu->m_effect_track, &mcu->m_effect_guid))
+            else if (mcu->IsShowing(g_focus.track, &g_focus.guid))
                 mcu->m_next_effect = {};
     }
 
@@ -1678,7 +1681,7 @@ public:
         ChooseEffect(m_effect_track, index);
     }
 
-    // The unit whose effect the EQ button is for, or null
+    // This unit while it is in plug-in mode, otherwise the first one that is, or null
     CSurf_MCULive* FindPluginUnit()
     {
         if (m_mode == MODE_PLUGIN)

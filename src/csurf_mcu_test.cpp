@@ -5893,14 +5893,6 @@ TEST_F(LastTouched, BypassIsIgnored)
     EXPECT_EQ("Wet", MasterName());
 }
 
-TEST_F(LastTouched, WorksWithoutAWayToFindBypass)
-{
-    StartTouched("M");
-    TrackFX_GetParamFromIdent = nullptr;
-    Touch(0, 0, 2);
-    EXPECT_EQ("P3", MasterName());
-}
-
 // REAPER counts all of these as a touch.
 TEST_F(LastTouched, ChangesOnTheUnitsDoNotCount)
 {
@@ -6148,7 +6140,7 @@ TEST_F(LastTouched, MovesAfterTheReleaseDoNotChangeWhatComesNext)
                 ReceiveAtOnce(0, {release, move, move});
             else
                 Receive(0, release);
-            fakeReaper.now -= 0.98;
+            fakeReaper.now -= 0.98; // 20 ms after the release, as Receive() waits a second
             Receive(0, move);
             EXPECT_EQ("", MasterName());
             EXPECT_EQ(1., fakeReaper.master.volume);
@@ -6165,7 +6157,7 @@ TEST_F(LastTouched, MovesAfterTheReleaseDoNotChangeWhatComesNext)
             else
                 Receive(0, release);
             double volume = fakeReaper.master.volume;
-            fakeReaper.now -= 0.98;
+            fakeReaper.now -= 0.98; // 20 ms after the release
             Receive(0, move);
             EXPECT_EQ("P5", MasterName());
             EXPECT_EQ(0.5, Value(0, 1, 4));
@@ -6235,7 +6227,7 @@ TEST_F(LastTouched, WithoutASensorMovesCountOnceTheMotorHadTime)
     fakeReaper.now += 0.02;
     Run();
     EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
-    fakeReaper.now -= 0.95;
+    fakeReaper.now -= 0.95; // the move comes after 50 ms, before the motor has arrived
     Fader(0, 8, 4000);
     EXPECT_EQ(1., fakeReaper.master.volume);
     Wait(1.);

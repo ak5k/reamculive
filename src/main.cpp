@@ -117,6 +117,7 @@ static bool LoadApi(void* (*getFunction)(const char*))
         REQUIRED_API(TrackFX_GetOffline),
         REQUIRED_API(TrackFX_GetOpen),
         REQUIRED_API(TrackFX_GetParamEx),
+        REQUIRED_API(TrackFX_GetParamFromIdent),
         REQUIRED_API(TrackFX_GetParamName),
         REQUIRED_API(TrackFX_GetParamNormalized),
         REQUIRED_API(TrackFX_GetParameterStepSizes),
@@ -158,7 +159,6 @@ static bool LoadApi(void* (*getFunction)(const char*))
     const ApiImport optionalImports[] = {
         OPTIONAL_API(GetFocusedFX2),         // for versions before REAPER 7
         OPTIONAL_API(GetTouchedOrFocusedFX), // since REAPER 7
-        OPTIONAL_API(TrackFX_GetParamFromIdent),
     };
     for (const ApiImport& import : optionalImports)
         *import.pointer = getFunction(import.name);

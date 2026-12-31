@@ -301,7 +301,7 @@ three master faders     [nothing] [last-touched or nothing] [master volume]
 - Without a parameter, a single unit has the master volume, and the unit left of the rightmost has nothing. That is so without a unit in plug-in mode, before a touch in the shown effect, while the effect is offline, after it was removed, and before REAPER 7.
 - While the fader is held, it keeps what it controls. When the effect goes away then, the fader controls nothing until it is released, and never the volume. Held means touched, or moved in the last three seconds when the unit sends no touch messages, with and without motors.
 - After it has changed what it controls, its moves don't count until it is touched again, or for 250 ms when the unit sends no touch messages. Units can send moves shortly after the release, when the motor is not at the new value yet.
-- A fader that is held when a script gives its unit back controls nothing until it is released. After a reset of the unit, a fader with a touch sensor doesn't change the volume before it is touched again.
+- A fader that is held when a script gives its unit back controls nothing until it is released. When a reset of the unit takes a parameter from a held fader, or comes before a script gives the unit back, a fader with a touch sensor doesn't change the volume before it is touched again.
 - While it is on a parameter, REAPER hears no touch of a track, so it writes no automation of the volume. It hears when the parameter is released.
 - Without motors, the fader has to reach the value first, in both directions.
 - `MCULive_GetFaderName` returns the name of the parameter on a fader. The monitor shows it with the value of the master fader.
