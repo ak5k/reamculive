@@ -207,23 +207,37 @@ static bool IsVersionSupported(const char* version)
     return major > 6 || (major == 6 && minor >= 76);
 }
 
+// Reports what is missing where it can.
+static bool CanStart(reaper_plugin_info_t* rec)
+{
+    if (rec->caller_version != REAPER_PLUGIN_VERSION)
+    {
+        ReportLoadError("unknown", "reaper_plugin_info_t"); // not in the console, as GetFunc can be elsewhere
+        return false;
+    }
+    if (!LoadApi(rec->GetFunc))
+        return false;
+    if (!IsVersionSupported(GetAppVersion()))
+    {
+        ReportLoadError("unsupported version", GetAppVersion());
+        return false;
+    }
+    return LoadHostConfig(&ReaMCULive::g_host_config);
+}
+
 extern "C"
 {
     REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance, reaper_plugin_info_t* rec)
     {
-        if (!rec || rec->caller_version != REAPER_PLUGIN_VERSION || !LoadApi(rec->GetFunc))
+        if (!rec) // REAPER unloads the plug-in
             return 0;
 
-        if (!IsVersionSupported(GetAppVersion()))
-        {
-            ReportLoadError("unsupported version", GetAppVersion());
-            return 0;
-        }
+        // Stays loaded but idle when it can't start: REAPER 7.86 crashes on quit after
+        // an entry point returned 0.
+        if (!CanStart(rec))
+            return 1;
 
         ReaMCULive::g_hInst = hInstance;
-        if (!LoadHostConfig(&ReaMCULive::g_host_config))
-            return 0;
-
         ImportLocalization(rec->GetFunc);
 
         rec->Register("csurf", &ReaMCULive::csurf_mcu_reg);
