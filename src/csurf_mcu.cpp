@@ -939,12 +939,15 @@ public:
     }
 
     // After a change of what it controls, the fader is not where it belongs yet, and
-    // some units send moves for a moment after it is let go.
+    // some units send moves for a moment after it is let go. Without touch messages, the
+    // motor gets time to move it, and without a motor it has to reach the value anyway.
     bool IsMasterMoveIgnored() const
     {
-        if (!AreMotorsOn() || m_master_change_time == 0)
+        if (m_master_change_time == 0)
             return false;
-        return HasTouchState(MASTER_FADER) || m_now - m_master_change_time < FADER_REPOS_SECONDS;
+        if (HasTouchState(MASTER_FADER))
+            return true;
+        return AreMotorsOn() && m_now - m_master_change_time < FADER_REPOS_SECONDS;
     }
 
     // Until it is released, nobody knows what the user wants with a fader that a script

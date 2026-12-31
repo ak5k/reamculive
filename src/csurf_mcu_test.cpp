@@ -6177,42 +6177,53 @@ TEST_F(LastTouched, MovesAfterTheReleaseDoNotChangeWhatComesNext)
 // A reset makes the unit forget its touches, but the hand can still be on the fader.
 TEST_F(LastTouched, AResetWhileTheFaderIsHeldDoesNotChangeTheVolume)
 {
-    for (int hasSensor = 0; hasSensor < 2; hasSensor++)
-    {
-        SCOPED_TRACE(hasSensor);
-        StartTouched("M");
-        Touch(0, 0, 2);
-        if (hasSensor)
-            Button(0, TOUCH, PRESS);
-        Fader(0, 8, 3000);
-        Button(0, 0x19); // another effect
-        api.reset(0);
-        Wait(0.5);
-        Fader(0, 8, 3500);
-        EXPECT_EQ(1., fakeReaper.master.volume);
-        if (hasSensor)
-            Button(0, TOUCH, RELEASE);
-        Wait(4.);
-        EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
-        ExpectVolume();
-        TearDown();
-    }
+    for (int hasMotors = 0; hasMotors < 2; hasMotors++)
+        for (int hasSensor = 0; hasSensor < 2; hasSensor++)
+        {
+            SCOPED_TRACE(std::to_string(hasMotors) + std::to_string(hasSensor));
+            StartTouched("M", hasMotors ? LAST_TOUCHED : LAST_TOUCHED | 8);
+            Touch(0, 0, 2);
+            if (hasSensor)
+                Button(0, TOUCH, PRESS);
+            Fader(0, 8, 9000);
+            Fader(0, 8, 3000);
+            EXPECT_LT(Value(0, 0, 2), 0.2);
+            Button(0, 0x19); // another effect
+            api.reset(0);
+            Wait(0.5);
+            Fader(0, 8, 9000);
+            Fader(0, 8, 16383);
+            EXPECT_EQ(1., fakeReaper.master.volume);
+            TakeOutput(0);
+            if (hasSensor)
+                Button(0, TOUCH, RELEASE);
+            Wait(4.);
+            EXPECT_EQ(hasMotors ? UNITY : -1, LastFader(TakeOutput(0), 8));
+            ExpectVolume();
+            TearDown();
+        }
 }
 
 TEST_F(LastTouched, AResetByAScriptThatEndsDoesNotChangeTheVolume)
 {
-    StartTouched("M");
-    api.setDefault(0, false);
-    Button(0, TOUCH, PRESS);
-    Fader(0, 8, 3000);
-    api.reset(0);
-    api.setDefault(0, true);
-    Wait(1.);
-    Fader(0, 8, 3500);
-    EXPECT_EQ(1., fakeReaper.master.volume);
-    Button(0, TOUCH, RELEASE);
-    Wait(1.);
-    ExpectVolume();
+    for (int hasMotors = 0; hasMotors < 2; hasMotors++)
+    {
+        SCOPED_TRACE(hasMotors);
+        StartTouched("M", hasMotors ? LAST_TOUCHED : LAST_TOUCHED | 8);
+        api.setDefault(0, false);
+        Button(0, TOUCH, PRESS);
+        Fader(0, 8, 3000);
+        api.reset(0);
+        api.setDefault(0, true);
+        Wait(1.);
+        Fader(0, 8, 9000);
+        Fader(0, 8, 16383);
+        EXPECT_EQ(1., fakeReaper.master.volume);
+        Button(0, TOUCH, RELEASE);
+        Wait(1.);
+        ExpectVolume();
+        TearDown();
+    }
 }
 
 TEST_F(LastTouched, WithoutASensorMovesCountOnceTheMotorHadTime)
@@ -6261,11 +6272,19 @@ TEST_F(LastTouched, WithoutMotorsMovesAfterTheReleaseHaveToReachTheValue)
         EXPECT_EQ(1., fakeReaper.master.volume);
         EXPECT_EQ("", MasterName());
         Fader(0, 8, 16383);
+        EXPECT_EQ(1., fakeReaper.master.volume) << "not touched again";
+        Fader(0, 8, 1000);
+        Button(0, TOUCH, PRESS);
+        Fader(0, 8, 2000);
+        EXPECT_EQ(1., fakeReaper.master.volume);
+        Fader(0, 8, 16383);
         EXPECT_EQ(last == 0, fakeReaper.master.volume > 1.) << "reached it";
+        Button(0, TOUCH, RELEASE);
 
         fakeReaper.master.volume = 1.;
         Touch(0, 1, 4);
         EXPECT_EQ("P5", MasterName());
+        Button(0, TOUCH, PRESS);
         Fader(0, 8, 12000);
         EXPECT_EQ(0.5, Value(0, 1, 4));
         Fader(0, 8, 8000);
