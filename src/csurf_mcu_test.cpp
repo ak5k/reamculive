@@ -1781,6 +1781,40 @@ TEST_F(Surface, PageLedIsOnTheUnitWithThePage)
     EXPECT_EQ(-1, LastValue(messages, 0x90, 0x00));
 }
 
+TEST_F(Surface, PageLedIsOnAfterAStartOrAReset)
+{
+    ResetFakeReaper(200);
+    api = ImportApi();
+    units.push_back(ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", nullptr));
+    fakeReaper.surfaces = units;
+    EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x00));
+
+    Button(0, 0x02);
+    TakeOutput(0);
+    api.reset(0); // the unit itself keeps its lights
+    Button(0, 0x03);
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x02));
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x03));
+
+    Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7}); // was turned off and on
+    messages = TakeOutput(0);
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x03));
+    EXPECT_EQ('5', LastValue(messages, 0xb0, 0x4a)) << "track 25";
+}
+
+TEST_F(Surface, AResetUnitOfASplitShowsItsOwnBank)
+{
+    StartTwoUnits(200);
+    Button(1, 0x29); // sends on the last unit
+    Button(0, 0x02);
+    TakeOutput(1);
+    api.reset(1);
+    std::vector<Bytes> messages = TakeOutput(1);
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x00)) << "the split has its own pages";
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x02));
+}
+
 TEST_F(Surface, SeveralChangesInOneRunRefreshOnce)
 {
     StartOneUnit();
@@ -1899,6 +1933,28 @@ TEST_F(Surface, LightsAreRightWhenAScriptEnablesTheDefaultsAgain)
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x5b));
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x5d));
+}
+
+TEST_F(Surface, ControlsGoBackWhenAScriptEnablesTheDefaultsAgain)
+{
+    StartOneUnit();
+    Button(0, 0x02); // page 3
+    api.setDefault(0, false);
+    api.setFaderValue(0, 0, 0., 0);
+    Fader(0, 1, 0);
+    api.setEncoderValue(0, 0, 1., 0);
+    api.setButtonValue(0, 0x02, 0);
+    api.setButtonValue(0, 0x05, PRESS);
+    TakeOutput(0);
+
+    api.setDefault(0, true);
+    Run();
+    std::vector<Bytes> messages = TakeOutput(0);
+    EXPECT_EQ(UNITY, LastFader(messages, 0));
+    EXPECT_EQ(UNITY, LastFader(messages, 1)) << "moved by hand";
+    EXPECT_EQ(6, LastValue(messages, 0xb0, 0x30)) << "in the middle";
+    EXPECT_EQ(PRESS, LastValue(messages, 0x90, 0x02));
+    EXPECT_EQ(0, LastValue(messages, 0x90, 0x05));
 }
 
 TEST_F(Surface, ScriptsCanReplaceTransportButtons)

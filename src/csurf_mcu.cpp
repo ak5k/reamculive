@@ -674,7 +674,7 @@ public:
 
     int GetBankOffset() const
     {
-        return m_offset + 1 + (m_is_split ? g_split_bank_offset : g_allmcus_bank_offset);
+        return m_offset + 1 + GetBank(m_is_split);
     }
 
     bool IsFlipped() const
@@ -896,7 +896,6 @@ public:
         m_mackie_modifiers = 0;
         m_mackie_arrow_states = 0;
         m_last_miscstate = 0;
-        m_page = -1;
         ResetCachedVolPanStates();
         UpdateMackieDisplay(0, SPLASH_MESSAGE, DISPLAY_SIZE);
         m_is_value_display_stale = true;
@@ -909,9 +908,9 @@ public:
             SendButton(0x33, 0x7f); // follows the mixer, not the track panel
             SendButton(0x64, 0);
             SendButton(0x65, 0);
-            SendBankNumber(g_allmcus_bank_offset);
         }
         UpdateModeLeds();
+        ResetPage();
         for (int strip = 0; strip < STRIP_COUNT; strip++)
             SetMeterMode(strip);
     }
@@ -2150,6 +2149,12 @@ public:
         return size;
     }
 
+    // The first track of one side of a split, from 0
+    static int GetBank(bool isSplit)
+    {
+        return isSplit ? g_split_bank_offset : g_allmcus_bank_offset;
+    }
+
     static void SetBank(bool isSplit, int offset)
     {
         (isSplit ? g_split_bank_offset : g_allmcus_bank_offset) = offset;
@@ -2167,7 +2172,7 @@ public:
     {
         if (!m_midiout || !m_is_default)
             return;
-        int offset = m_is_split ? g_split_bank_offset : g_allmcus_bank_offset;
+        int offset = GetBank(m_is_split);
         int page = offset / GetBankSize(m_is_split) - m_offset;
         if (m_mode == MODE_PLUGIN)
         {
@@ -2183,9 +2188,20 @@ public:
             SendBankNumber(offset);
     }
 
+    // Shows the page whatever the page buttons show now.
+    void ResetPage()
+    {
+        if (!m_midiout || !m_is_default)
+            return;
+        for (int button = 0; button < STRIP_COUNT; button++)
+            SendButton(button, 0);
+        m_page = -1;
+        ShowPage();
+    }
+
     void OnBankChannel(bool isIncrease)
     {
-        int offset = m_is_split ? g_split_bank_offset : g_allmcus_bank_offset;
+        int offset = GetBank(m_is_split);
         int bankSize = GetBankSize(m_is_split);
         if (isIncrease)
         {
@@ -2199,7 +2215,7 @@ public:
     // !! rec buttons as page navigatores !!
     void OnPage(int button)
     {
-        int offset = m_is_split ? g_split_bank_offset : g_allmcus_bank_offset;
+        int offset = GetBank(m_is_split);
         int newOffset = (m_offset + button) * GetBankSize(m_is_split);
         if (newOffset != offset)
             SetBank(m_is_split, newOffset);
@@ -2854,11 +2870,16 @@ static void SetDefault(int device, bool isSet)
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
         return;
-    if (isSet && !mcu->m_is_default)
-        g_is_refresh_needed = true; // the script may have changed anything
+    bool isBack = isSet && !mcu->m_is_default;
     mcu->m_is_default = isSet;
     memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due));
     mcu->UpdateModeLeds();
+    if (isBack) // the script may have changed anything
+    {
+        mcu->ResetCachedVolPanStates();
+        mcu->ResetPage();
+        g_is_refresh_needed = true;
+    }
 }
 
 static const char* defstring_SetDisplay =
