@@ -1,6 +1,7 @@
 #include "equalizer.h"
 
 #include <algorithm>
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -606,14 +607,37 @@ static void FormatDecibels(double decibels, char text[EQ_TEXT_SIZE])
         FormatDecimals(decibels, 1, text);
 }
 
+// Reads the number at the start of the text, with a decimal point or comma whatever
+// the language of the system. Returns false when there is none.
+static bool ReadDecimal(const char* text, double* number)
+{
+    while (*text == ' ')
+        text++;
+    bool isNegative = *text == '-';
+    if (*text == '-' || *text == '+')
+        text++;
+    if (!isdigit((unsigned char)*text))
+        return false;
+    double value = 0;
+    for (; isdigit((unsigned char)*text); text++)
+        value = value * 10. + (*text - '0');
+    if (*text == '.' || *text == ',')
+        text++;
+    else
+        text = "";
+    for (double unit = 0.1; isdigit((unsigned char)*text); text++, unit /= 10.)
+        value += (*text - '0') * unit;
+    *number = isNegative ? -value : value;
+    return true;
+}
+
 // Shortens the text of the plug-in, such as "12 dB/oct", "Brickwall" or "-20.0 dB".
 static void FormatShown(const EqControl* control, char text[EQ_TEXT_SIZE])
 {
     char shown[NAME_SIZE] = "";
     TrackFX_GetFormattedParamValue(control->track, control->effect, GetEqParameter(control), shown, sizeof(shown));
-    char* rest = nullptr;
-    double number = strtod(shown, &rest);
-    if (rest == shown)
+    double number = 0;
+    if (!ReadDecimal(shown, &number))
         snprintf(text, EQ_TEXT_SIZE, "%.5s", shown);
     else if (control->id == EQ_SLOPE)
         snprintf(text, EQ_TEXT_SIZE, "%d", (int)(number + 0.5));

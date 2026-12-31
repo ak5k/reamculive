@@ -259,6 +259,32 @@ TEST_F(EqualizerTest, ProQ4ShowsItsBands)
     }
 }
 
+TEST_F(EqualizerTest, NumbersOfThePluginCanHaveADecimalComma)
+{
+    StartProQ4();
+    FakeParameter* threshold = Effect()->parameters.data() + FindParameter(*Effect(), "Band 1 Threshold");
+    threshold->format = [](double) -> std::string
+    {
+        return "-20,5 dB";
+    };
+    EXPECT_EQ("-20.5", Text(0, EQ_THRESHOLD));
+    threshold->format = [](double) -> std::string
+    {
+        return " -0,46 dB";
+    };
+    EXPECT_EQ("-0.5", Text(0, EQ_THRESHOLD));
+    threshold->format = [](double) -> std::string
+    {
+        return "+3.2dB";
+    };
+    EXPECT_EQ("3.2", Text(0, EQ_THRESHOLD));
+    threshold->format = [](double) -> std::string
+    {
+        return "-inf";
+    };
+    EXPECT_EQ("-inf", Text(0, EQ_THRESHOLD));
+}
+
 TEST_F(EqualizerTest, ReEq2ShowsUnits)
 {
     StartReEq2();
