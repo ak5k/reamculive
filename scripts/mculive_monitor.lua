@@ -45,19 +45,25 @@ local function unit_text(device)
 
   local _, display = reaper.MCULive_GetDisplay(device)
   local _, effect = reaper.MCULive_GetEffectName(device)
-  return table.concat({
+  local lines = {
     shorten(string.format("Unit %d   %s%s   %s", device + 1, shown.name, is_flip and ", FLIP" or "", effect)),
     string.format("Faders: %s   V-Pots: %s", faders, vpots),
     numbers,
     display:sub(1, row_size),
     display:sub(row_size + 1) .. " V-Pots",
     values .. " faders",
-    shown.buttons,
-  }, "\n")
+  }
+  local _, parameter = reaper.MCULive_GetFaderName(device, strip_count)
+  if parameter ~= "" then
+    local _, value = reaper.MCULive_GetFaderText(device, strip_count)
+    lines[#lines + 1] = shorten(string.format("Master fader: %s  %s", parameter, value))
+  end
+  lines[#lines + 1] = shown.buttons
+  return table.concat(lines, "\n")
 end
 
 local function monitor_text()
-  if not reaper.APIExists("MCULive_GetEffectName") then
+  if not reaper.APIExists("MCULive_GetFaderName") then
     return "The ReaMCULive extension is missing, or older than this script.\n" ..
            "Install the latest version and restart REAPER."
   end
@@ -89,7 +95,7 @@ local function run()
   if gfx.getchar() < 0 then return end -- the window was closed
   local text = monitor_text()
   local _, line_breaks = text:gsub("\n", "")
-  if line_breaks + 1 ~= shown_line_count then -- units were added or removed
+  if line_breaks + 1 ~= shown_line_count then -- such as after adding a unit
     shown_line_count = line_breaks + 1
     open_window("", shown_line_count)
   end
