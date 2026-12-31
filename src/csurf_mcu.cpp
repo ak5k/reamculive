@@ -2974,7 +2974,8 @@ static int SetButtonPassthrough(int device, int button, bool isSet)
 static const char* defstring_SetDefault =
     "void\0int,bool\0"
     "device,isSet\0"
-    "Enables/disables default out-of-the-box operation.";
+    "Enables/disables default out-of-the-box operation. While it is disabled, moving or "
+    "touching a control doesn't write automation of a track by itself.";
 
 static void SetDefault(int device, bool isSet)
 {
