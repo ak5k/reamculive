@@ -49,9 +49,17 @@ local function run()
   reaper.defer(run)
 end
 
+-- Marker, Nudge, and Rewind to Record have functions of MCU Live
+local function is_passed_by_default(button)
+  return button >= 0x33 and button ~= 0x54 and button ~= 0x55 and (button < 0x5b or button > 0x5f)
+end
+
 local function restore()
   for device = 0, device_count - 1 do
     reaper.MCULive_SetDefault(device, true)
+    for button = 0, 127 do
+      reaper.MCULive_SetButtonPassthrough(device, button, is_passed_by_default(button))
+    end
   end
 end
 

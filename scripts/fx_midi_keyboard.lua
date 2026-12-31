@@ -28,9 +28,13 @@ if not reaper.APIExists("MCULive_GetDevice") or reaper.MCULive_GetDevice(device,
   return
 end
 
--- The keyboard is not an MCU, so its keys must not mute or solo tracks. This
--- lasts until REAPER restarts or its control surfaces are changed.
+-- The keyboard is not an MCU, so its keys must not mute or solo tracks, or run
+-- the actions of MCU buttons. This lasts until REAPER restarts or its control
+-- surfaces are changed.
 reaper.MCULive_SetDefault(device, false)
+for button = 0, 127 do
+  reaper.MCULive_SetButtonPassthrough(device, button, false)
+end
 
 local function handle(track, status, data1, data2)
   local kind = status & 0xf0 -- the rest is the MIDI channel
