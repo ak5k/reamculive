@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <math.h>
 #include <string.h>
@@ -6578,4 +6579,52 @@ TEST_F(LastTouched, ScriptsReadTheNamesOfTheFaders)
     SelectEffect(0);
     EXPECT_EQ(26, api.getFaderName(0, 8, text, sizeof(text)));
     EXPECT_STREQ("A name ", text);
+}
+
+// Calls from ReaScript, which REAPER makes through the APIvararg_ functions
+
+static void* CallFromScript(const std::string& name, std::vector<void*> arguments)
+{
+    typedef void* (*Function)(void** arguments, int count);
+    Function function = (Function)fakeReaper.registered["APIvararg_MCULive_" + name];
+    if (!function)
+    {
+        ADD_FAILURE() << name << " is not registered";
+        return nullptr;
+    }
+    return function(arguments.data(), (int)arguments.size());
+}
+
+TEST_F(Surface, ReaScriptsCallTheFunctions)
+{
+    StartTwoUnits();
+    void* unit = (void*)1;
+    void* fader = (void*)2;
+    void* linear = nullptr;
+    double value = 0.5;
+    EXPECT_EQ((void*)8192, CallFromScript("SetFaderValue", {unit, fader, &value, linear}));
+    EXPECT_EQ(8192, LastFader(TakeOutput(1), 2));
+    Fader(1, 2, 1000);
+    EXPECT_EQ(&value, CallFromScript("GetFaderValue", {unit, fader, nullptr, &value}));
+    EXPECT_EQ(1000., value);
+}
+
+TEST_F(Surface, ReaScriptsCanCallEveryFunctionThatIsDefined)
+{
+    StartOneUnit();
+    const std::string prefix = "APIdef_MCULive_";
+    const std::map<std::string, void*> registered = fakeReaper.registered;
+    int functionCount = 0;
+    for (const auto& entry : registered)
+    {
+        if (entry.first.compare(0, prefix.size(), prefix))
+            continue;
+        const char* result = (const char*)entry.second;
+        std::string types = result + strlen(result) + 1;
+        int neededCount = 1 + (int)std::count(types.begin(), types.end(), ',') + (strcmp(result, "double") ? 0 : 1);
+        std::string name = entry.first.substr(prefix.size());
+        EXPECT_EQ(nullptr, CallFromScript(name, std::vector<void*>(neededCount - 1))) << name << " needs more";
+        functionCount++;
+    }
+    EXPECT_EQ(24, functionCount);
 }

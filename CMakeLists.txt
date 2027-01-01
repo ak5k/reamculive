@@ -95,7 +95,6 @@ file(
     CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/*.cpp"
     "${PROJECT_SOURCE_DIR}/src/*.h"
-    "${PROJECT_SOURCE_DIR}/src/*.hpp"
 )
 list(FILTER _reaper_api_users EXCLUDE REGEX "_test\\.cpp$|/testing/")
 set(_reaper_sdk_header "${reaper-sdk_SOURCE_DIR}/sdk/reaper_plugin_functions.h")
