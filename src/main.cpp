@@ -8,7 +8,11 @@
 #include "resource.h"
 
 #include <stdio.h>
+#include <string.h>
 
+// The build generates this list of the REAPER API functions that the sources use.
+#include "reaper_api_wants.h"
+#define REAPERAPI_MINIMAL
 #define REAPERAPI_IMPLEMENT
 #include <reaper_plugin_functions.h>
 
@@ -16,14 +20,26 @@
 #include <WDL/localize/localize-import.h>
 #include <WDL/localize/localize.h>
 
-#define REQUIRED_API(name) {(void**)&name, #name}
-#define OPTIONAL_API(name) {(void**)&name, #name}
-
-struct ApiImport
+// The sources check for these before they call them.
+static bool IsOptional(const char* name)
 {
-    void** pointer;
-    const char* name;
-};
+    return !strcmp(name, "GetFocusedFX2")          // for versions before REAPER 7
+        || !strcmp(name, "GetTouchedOrFocusedFX"); // since REAPER 7
+}
+
+// Globals, since REAPERAPI_LoadAPI passes only a name to its callback and returns only the number of failures.
+static void* (*getReaperFunction)(const char*) = nullptr;
+static const char* missingFunction = nullptr;
+
+static void* ImportFunction(const char* name)
+{
+    void* function = getReaperFunction(name);
+    if (!function && !missingFunction && !IsOptional(name))
+    {
+        missingFunction = name;
+    }
+    return function;
+}
 
 static void ReportLoadError(const char* problem, const char* name)
 {
@@ -47,121 +63,14 @@ static bool LoadApi(void* (*getFunction)(const char*))
     if (!getFunction)
         return false;
 
-    // reaperapi-funcs.sh reports functions that are missing here.
-    const ApiImport imports[] = {
-        REQUIRED_API(ShowConsoleMsg), // first, so that it can report the others
-        REQUIRED_API(CSurf_NumTracks),
-        REQUIRED_API(CSurf_OnArrow),
-        REQUIRED_API(CSurf_OnMuteChange),
-        REQUIRED_API(CSurf_OnPanChange),
-        REQUIRED_API(CSurf_OnRewFwd),
-        REQUIRED_API(CSurf_OnSelectedChange),
-        REQUIRED_API(CSurf_OnSendPanChange),
-        REQUIRED_API(CSurf_OnSendVolumeChange),
-        REQUIRED_API(CSurf_OnSoloChange),
-        REQUIRED_API(CSurf_OnVolumeChange),
-        REQUIRED_API(CSurf_ResetAllCachedVolPanStates),
-        REQUIRED_API(CSurf_SetSurfaceMute),
-        REQUIRED_API(CSurf_SetSurfacePan),
-        REQUIRED_API(CSurf_SetSurfaceSolo),
-        REQUIRED_API(CSurf_SetSurfaceVolume),
-        REQUIRED_API(CSurf_TrackFromID),
-        REQUIRED_API(CSurf_TrackToID),
-        REQUIRED_API(CreateMIDIInput),
-        REQUIRED_API(CreateMIDIOutput),
-        REQUIRED_API(CreateTrackSend),
-        REQUIRED_API(DB2SLIDER),
-        REQUIRED_API(DeleteExtState),
-        REQUIRED_API(EnumProjects),
-        REQUIRED_API(GetAppVersion),
-        REQUIRED_API(GetCursorPosition),
-        REQUIRED_API(GetExtState),
-        REQUIRED_API(GetMIDIInputName),
-        REQUIRED_API(GetMIDIOutputName),
-        REQUIRED_API(GetNumMIDIInputs),
-        REQUIRED_API(GetNumMIDIOutputs),
-        REQUIRED_API(GetNumTracks),
-        REQUIRED_API(GetPlayPosition),
-        REQUIRED_API(GetPlayState),
-        REQUIRED_API(GetProjExtState),
-        REQUIRED_API(GetSelectedTrack),
-        REQUIRED_API(GetSelectedTrack2),
-        REQUIRED_API(GetTrack),
-        REQUIRED_API(GetTrackGUID),
-        REQUIRED_API(GetTrackName),
-        REQUIRED_API(GetTrackNumSends),
-        REQUIRED_API(GetTrackSendInfo_Value),
-        REQUIRED_API(GetTrackSendUIVolPan),
-        REQUIRED_API(GetTrackUIVolPan),
-        REQUIRED_API(Main_OnCommand),
-        REQUIRED_API(SLIDER2DB),
-        REQUIRED_API(SetExtState),
-        REQUIRED_API(SetOnlyTrackSelected),
-        REQUIRED_API(SetProjExtState),
-        REQUIRED_API(SetTrackSendInfo_Value),
-        REQUIRED_API(SoloAllTracks),
-        REQUIRED_API(TimeMap2_timeToBeats),
-        REQUIRED_API(TrackFX_AddByName),
-        REQUIRED_API(TrackFX_Delete),
-        REQUIRED_API(TrackFX_EndParamEdit),
-        REQUIRED_API(TrackFX_GetChainVisible),
-        REQUIRED_API(TrackFX_GetCount),
-        REQUIRED_API(TrackFX_GetEQParam),
-        REQUIRED_API(TrackFX_GetEnabled),
-        REQUIRED_API(TrackFX_GetFXGUID),
-        REQUIRED_API(TrackFX_GetFXName),
-        REQUIRED_API(TrackFX_GetFloatingWindow),
-        REQUIRED_API(TrackFX_GetFormattedParamValue),
-        REQUIRED_API(TrackFX_GetNamedConfigParm),
-        REQUIRED_API(TrackFX_GetNumParams),
-        REQUIRED_API(TrackFX_GetOffline),
-        REQUIRED_API(TrackFX_GetOpen),
-        REQUIRED_API(TrackFX_GetParamEx),
-        REQUIRED_API(TrackFX_GetParamFromIdent),
-        REQUIRED_API(TrackFX_GetParamName),
-        REQUIRED_API(TrackFX_GetParamNormalized),
-        REQUIRED_API(TrackFX_GetParameterStepSizes),
-        REQUIRED_API(TrackFX_SetEQParam),
-        REQUIRED_API(TrackFX_SetEnabled),
-        REQUIRED_API(TrackFX_SetNamedConfigParm),
-        REQUIRED_API(TrackFX_SetParam),
-        REQUIRED_API(TrackFX_SetParamNormalized),
-        REQUIRED_API(TrackFX_SetPresetByIndex),
-        REQUIRED_API(TrackFX_Show),
-        REQUIRED_API(TrackList_UpdateAllExternalSurfaces),
-        REQUIRED_API(Track_GetPeakInfo),
-        REQUIRED_API(Undo_BeginBlock2),
-        REQUIRED_API(Undo_EndBlock2),
-        REQUIRED_API(ValidatePtr2),
-        REQUIRED_API(format_timestr_pos),
-        REQUIRED_API(get_config_var),
-        REQUIRED_API(guidToString),
-        REQUIRED_API(kbd_OnMidiEvent),
-        REQUIRED_API(plugin_register),
-        REQUIRED_API(projectconfig_var_addr),
-        REQUIRED_API(projectconfig_var_getoffs),
-        REQUIRED_API(realloc_cmd_ptr),
-        REQUIRED_API(stringToGuid),
-        REQUIRED_API(time_precise),
-    };
-
-    for (const ApiImport& import : imports)
+    getReaperFunction = getFunction;
+    missingFunction = nullptr;
+    REAPERAPI_LoadAPI(ImportFunction);
+    if (missingFunction)
     {
-        *import.pointer = getFunction(import.name);
-        if (!*import.pointer)
-        {
-            ReportLoadError("missing API function", import.name);
-            return false;
-        }
+        ReportLoadError("missing API function", missingFunction);
+        return false;
     }
-
-    // The sources check for these before they call them.
-    const ApiImport optionalImports[] = {
-        OPTIONAL_API(GetFocusedFX2),         // for versions before REAPER 7
-        OPTIONAL_API(GetTouchedOrFocusedFX), // since REAPER 7
-    };
-    for (const ApiImport& import : optionalImports)
-        *import.pointer = getFunction(import.name);
     return true;
 }
 
