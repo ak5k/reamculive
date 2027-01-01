@@ -53,15 +53,21 @@ static void ReportLoadError(const char* problem, const char* name)
         name
     );
     if (ShowConsoleMsg)
+    {
         ShowConsoleMsg(message);
+    }
     else
+    {
         fputs(message, stderr);
+    }
 }
 
 static bool LoadApi(void* (*getFunction)(const char*))
 {
     if (!getFunction)
+    {
         return false;
+    }
 
     getReaperFunction = getFunction;
     missingFunction = nullptr;
@@ -79,7 +85,9 @@ static bool LoadProjectOffset(int* offset, const char* name, int expectedSize)
     int size = 0;
     *offset = projectconfig_var_getoffs(name, &size);
     if (*offset && size == expectedSize)
+    {
         return true;
+    }
     ReportLoadError("missing project setting", name);
     return false;
 }
@@ -126,7 +134,9 @@ static bool CanStart(reaper_plugin_info_t* rec)
         return false;
     }
     if (!LoadApi(rec->GetFunc))
+    {
         return false;
+    }
     if (!IsVersionSupported(GetAppVersion()))
     {
         ReportLoadError("unsupported version", GetAppVersion());
@@ -137,24 +147,28 @@ static bool CanStart(reaper_plugin_info_t* rec)
 
 extern "C"
 {
-    REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance, reaper_plugin_info_t* rec)
+REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance, reaper_plugin_info_t* rec)
+{
+    if (!rec) // REAPER unloads the plug-in
     {
-        if (!rec) // REAPER unloads the plug-in
-            return 0;
+        return 0;
+    }
 
-        // Stays loaded but idle when it can't start: REAPER 7.86 crashes on quit after
-        // an entry point returned 0.
-        if (!CanStart(rec))
-            return 1;
-
-        ReaMCULive::g_hInst = hInstance;
-        ImportLocalization(rec->GetFunc);
-
-        rec->Register("csurf", &ReaMCULive::csurf_mcu_reg);
-        rec->Register("csurf", &ReaMCULive::csurf_mcuex_reg);
-        ReaMCULive::RegisterAPI();
+    // Stays loaded but idle when it can't start: REAPER 7.86 crashes on quit after
+    // an entry point returned 0.
+    if (!CanStart(rec))
+    {
         return 1;
     }
+
+    ReaMCULive::g_hInst = hInstance;
+    ImportLocalization(rec->GetFunc);
+
+    rec->Register("csurf", &ReaMCULive::csurf_mcu_reg);
+    rec->Register("csurf", &ReaMCULive::csurf_mcuex_reg);
+    ReaMCULive::RegisterAPI();
+    return 1;
+}
 }
 
 #ifndef _WIN32 // MAC resources

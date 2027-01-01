@@ -24,9 +24,13 @@ Type ReadArgument(void* argument)
 {
     static_assert(!std::is_same_v<Type, float>, "ReaScript has only double");
     if constexpr (std::is_same_v<Type, double>)
+    {
         return *(double*)argument;
+    }
     else
+    {
         return (Type)(intptr_t)argument;
+    }
 }
 
 template <typename Result, typename... Types, size_t... Indexes>
@@ -36,7 +40,9 @@ void* CallWithArguments(Result (*function)(Types...), void** arguments, int coun
     // For a double, REAPER adds an argument that points to the memory for the result.
     int neededCount = (int)sizeof...(Types) + (std::is_same_v<Result, double> ? 1 : 0);
     if (count < neededCount)
+    {
         return nullptr;
+    }
 
     if constexpr (std::is_void_v<Result>)
     {

@@ -24,12 +24,16 @@ static std::vector<std::unique_ptr<ThreadedMidiOutput>>* leftOpen =
 std::unique_ptr<ThreadedMidiOutput> ThreadedMidiOutput::Create(midi_Output* output)
 {
     if (!output)
+    {
         return nullptr;
+    }
 
     std::unique_ptr<ThreadedMidiOutput> result(new ThreadedMidiOutput());
     result->output = output;
     if (!CreateWakeSignal(&result->wake))
+    {
         return nullptr;
+    }
     result->sender = std::thread(&ThreadedMidiOutput::SendQueued, result.get());
     return result;
 }
@@ -60,17 +64,25 @@ void ThreadedMidiOutput::FinishSending()
 void ThreadedMidiOutput::Close(std::unique_ptr<ThreadedMidiOutput> closing)
 {
     if (!closing)
+    {
         return;
+    }
     closing->FinishSending();
     if (!closing->WaitUntilFinished(CLOSE_TIMEOUT_MS))
+    {
         leftOpen->push_back(std::move(closing));
+    }
 }
 
 void ThreadedMidiOutput::CloseLeftOpen()
 {
     for (int i = (int)leftOpen->size() - 1; i >= 0; i--)
+    {
         if ((*leftOpen)[i]->WaitUntilFinished(0))
+        {
             leftOpen->erase(leftOpen->begin() + i);
+        }
+    }
 }
 
 bool ThreadedMidiOutput::WaitUntilFinished(int timeoutMs)
@@ -87,7 +99,9 @@ bool ThreadedMidiOutput::Send(int status, int data1, int data2)
 bool ThreadedMidiOutput::SendBytes(const unsigned char* message, int size)
 {
     if (!PushMidi(isClosing ? &closingQueue : &queue, message, size))
+    {
         return false;
+    }
     PostWakeSignal(&wake);
     return true;
 }
@@ -122,13 +136,19 @@ void ThreadedMidiOutput::SendQueued()
         {
             bool isSysex = message[0] == 0xf0;
             if (isSysex || wasSysex)
+            {
                 std::this_thread::sleep_until(lastSent + std::chrono::milliseconds(SYSEX_GAP_MS));
+            }
             buffer.event.frame_offset = 0;
             buffer.event.size = size;
             if (size > 3)
+            {
                 output->SendMsg(&buffer.event, -1);
+            }
             else
+            {
                 output->Send(message[0], size > 1 ? message[1] : 0, size > 2 ? message[2] : 0, -1);
+            }
             lastSent = Clock::now();
             wasSysex = isSysex;
         }

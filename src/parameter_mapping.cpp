@@ -22,7 +22,9 @@ static const char g_control_letters[CONTROL_COUNT] = {'f', 'v'};
 static int ReadNumber(const char** text)
 {
     if (!isdigit((unsigned char)**text))
+    {
         return -1;
+    }
     char* end = nullptr;
     long long number = strtoll(*text, &end, 10);
     *text = end;
@@ -34,17 +36,25 @@ static void ReadEntry(ParameterMapping* mapping, const char* text)
 {
     int control = 0;
     while (control < CONTROL_COUNT && *text != g_control_letters[control])
+    {
         control++;
+    }
     if (control == CONTROL_COUNT)
+    {
         return;
+    }
     text++;
     int number = ReadNumber(&text);
     if (number < 0 || number >= MAPPING_NUMBER_COUNT || *text != ':')
+    {
         return;
+    }
     text++;
     int parameter = ReadNumber(&text);
     if (parameter >= 0 && (*text == 0 || *text == ' '))
+    {
         mapping->parameters[control][number] = parameter;
+    }
 }
 
 // REAPER keeps each entry as a line of an ini file, and loses some keys when it
@@ -57,7 +67,9 @@ static void GetKey(const char* identifier, char key[IDENTIFIER_SIZE])
     {
         bool isAtEdge = i == 0 || !key[i + 1];
         if (key[i] == '=' || (unsigned char)key[i] < ' ' || (isAtEdge && strchr(" ;[", key[i])))
+        {
             key[i] = '_';
+        }
     }
 }
 
@@ -82,11 +94,14 @@ void SaveMapping(const ParameterMapping* mapping, const char* identifier)
     char text[MAPPING_TEXT_SIZE] = "";
     int size = 0;
     for (int control = 0; control < CONTROL_COUNT; control++)
+    {
         for (int i = 0; i < MAPPING_NUMBER_COUNT; i++)
         {
             int parameter = mapping->parameters[control][i];
             if (parameter < 0)
+            {
                 continue;
+            }
             const char* separator = size > 0 ? " " : "";
             size += snprintf(
                 text + size,
@@ -98,16 +113,23 @@ void SaveMapping(const ParameterMapping* mapping, const char* identifier)
                 parameter
             );
         }
+    }
     if (size > 0)
+    {
         SetExtState(SECTION, key, text, true);
+    }
     else
+    {
         DeleteExtState(SECTION, key, true);
+    }
 }
 
 int GetMappedParameter(const ParameterMapping* mapping, int control, int number)
 {
     if (control < 0 || control >= CONTROL_COUNT || number < 0 || number >= MAPPING_NUMBER_COUNT)
+    {
         return -1;
+    }
     return mapping->parameters[control][number];
 }
 
@@ -115,7 +137,9 @@ int GetLastMappedNumber(const ParameterMapping* mapping)
 {
     int last = MAPPING_NUMBER_COUNT - 1;
     while (last >= 0 && mapping->parameters[CONTROL_FADER][last] < 0 && mapping->parameters[CONTROL_ENCODER][last] < 0)
+    {
         last--;
+    }
     return last;
 }
 

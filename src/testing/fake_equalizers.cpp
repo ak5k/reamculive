@@ -75,7 +75,9 @@ static std::string Format(const char* format, double value)
 static std::string FormatProQ4Slope(double value)
 {
     if (value > 0.9001)
+    {
         return "Brickwall";
+    }
     double slope = value <= 0.6 ? value * 60. : value <= 0.7 ? 36. + (value - 0.6) * 120. : 48. + (value - 0.7) * 240.;
     return Format("%.0f dB/oct", slope);
 }
@@ -152,8 +154,12 @@ FakeEffect MakeReEq2()
 int FindParameter(const FakeEffect& effect, const std::string& name)
 {
     for (int i = 0; i < (int)effect.parameters.size(); i++)
+    {
         if (effect.parameters[i].name == name)
+        {
             return i;
+        }
+    }
     return -1;
 }
 

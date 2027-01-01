@@ -65,7 +65,9 @@ TEST(ThreadedMidiOutput, LeavesAGapBetweenSysexMessages)
     output->BeginClosing();
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     for (int i = 0; i < 5; i++)
+    {
         output->SendBytes(sysex, sizeof(sysex));
+    }
     ThreadedMidiOutput::Close(std::move(output));
     std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_GE(elapsed.count(), 4 * 0.005);

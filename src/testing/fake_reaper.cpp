@@ -55,7 +55,9 @@ struct FakeEventList : MIDI_eventlist
     MIDI_event_t* EnumItems(int* position) override
     {
         if (*position >= (int)events.size())
+        {
             return nullptr;
+        }
         return (MIDI_event_t*)events[(*position)++].data();
     }
 
@@ -150,7 +152,9 @@ static bool IsPortBusy()
 static midi_Input* FakeCreateMIDIInput(int device)
 {
     if (IsPortBusy())
+    {
         return nullptr;
+    }
     FakeInput* input = new FakeInput();
     input->device = device;
     return input;
@@ -159,13 +163,17 @@ static midi_Input* FakeCreateMIDIInput(int device)
 static midi_Output* FakeCreateMIDIOutput(int device, bool, int*)
 {
     if (IsPortBusy())
+    {
         return nullptr;
+    }
     FakeWire* wire = fakeReaper.wires[device].get();
     if (wire)
     {
         std::lock_guard<std::mutex> lock(wire->mutex);
         if (!wire->isClosed) // only one program can have a port open, and only once
+        {
             return nullptr;
+        }
     }
     FakeOutput* output = new FakeOutput();
     fakeReaper.wires[device].reset(new FakeWire());
@@ -213,14 +221,24 @@ static ReaProject* FakeEnumProjects(int, char*, int)
 static bool FakeValidatePtr2(ReaProject* project, void* pointer, const char* type)
 {
     if (!strcmp(type, "ReaProject*"))
+    {
         return pointer != nullptr;
+    }
     if ((project ? project : FakeEnumProjects(-1, nullptr, 0)) != (ReaProject*)(uintptr_t)1)
+    {
         return false; // has no tracks
+    }
     if (pointer == &fakeReaper.master)
+    {
         return true;
+    }
     for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
+    {
         if (track.get() == pointer)
+        {
             return true;
+        }
+    }
     return false;
 }
 
@@ -234,7 +252,9 @@ static void FakeStringToGuid(const char* text, GUID* guid)
     unsigned long value = 0;
     *guid = {};
     if (sscanf(text, "{%lu}", &value) == 1)
+    {
         guid->Data1 = value;
+    }
 }
 
 static int FakeGetProjExtState(ReaProject*, const char*, const char* key, char* value, int size)
@@ -255,8 +275,12 @@ static std::string GetStateName(const char* section, const char* key)
 {
     std::string name = std::string(section) + "\n" + key;
     for (char& c : name)
+    {
         if (c >= 'A' && c <= 'Z')
+        {
             c += 'a' - 'A';
+        }
+    }
     return name;
 }
 
@@ -272,7 +296,9 @@ static void FakeSetExtState(const char* section, const char* key, const char* va
     fakeReaper.calls.writeState++;
     fakeReaper.state[GetStateName(section, key)] = value;
     if (isSaved)
+    {
         fakeReaper.savedState[GetStateName(section, key)] = value;
+    }
 }
 
 static void FakeDeleteExtState(const char* section, const char* key, bool isSaved)
@@ -280,7 +306,9 @@ static void FakeDeleteExtState(const char* section, const char* key, bool isSave
     fakeReaper.calls.writeState++;
     fakeReaper.state.erase(GetStateName(section, key));
     if (isSaved)
+    {
         fakeReaper.savedState.erase(GetStateName(section, key));
+    }
 }
 
 static std::string Trim(const std::string& text)
@@ -305,7 +333,9 @@ void RestartFakeReaper()
             std::string line = Trim(lines.substr(0, end));
             size_t keySize = line.find('=');
             if (keySize == std::string::npos || keySize == 0 || line[0] == ';' || line[0] == '[')
+            {
                 continue;
+            }
             fakeReaper.state[section + "\n" + Trim(line.substr(0, keySize))] = Trim(line.substr(keySize + 1));
         }
     }
@@ -315,19 +345,29 @@ void RestartFakeReaper()
 static MediaTrack* FakeTrackFromID(int index, bool)
 {
     if (index == 0)
+    {
         return (MediaTrack*)&fakeReaper.master;
+    }
     if (index < 0 || index > (int)fakeReaper.tracks.size())
+    {
         return nullptr;
+    }
     return (MediaTrack*)fakeReaper.tracks[index - 1].get();
 }
 
 static int FakeTrackToID(MediaTrack* track, bool)
 {
     if (ToFake(track) == &fakeReaper.master)
+    {
         return 0;
+    }
     for (int i = 0; i < (int)fakeReaper.tracks.size(); i++)
+    {
         if (fakeReaper.tracks[i].get() == ToFake(track))
+        {
             return i + 1;
+        }
+    }
     return -1;
 }
 
@@ -339,10 +379,16 @@ static int FakeNumTracks(bool)
 static MediaTrack* FakeGetSelectedTrack(ReaProject*, int index)
 {
     if (fakeReaper.project != 1)
+    {
         return nullptr;
+    }
     for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
+    {
         if (track->isSelected && index-- == 0)
+        {
             return (MediaTrack*)track.get();
+        }
+    }
     return nullptr;
 }
 
@@ -350,7 +396,9 @@ static MediaTrack* FakeGetSelectedTrack(ReaProject*, int index)
 static MediaTrack* FakeGetSelectedTrack2(ReaProject* project, int index, bool wantMaster)
 {
     if (wantMaster && fakeReaper.master.isSelected && index-- == 0)
+    {
         return (MediaTrack*)&fakeReaper.master;
+    }
     return FakeGetSelectedTrack(project, index);
 }
 
@@ -358,7 +406,9 @@ static void FakeSetOnlyTrackSelected(MediaTrack* track)
 {
     fakeReaper.master.isSelected = ToFake(track) == &fakeReaper.master;
     for (const std::unique_ptr<FakeTrack>& other : fakeReaper.tracks)
+    {
         other->isSelected = other.get() == ToFake(track);
+    }
 }
 
 static bool FakeOnSelectedChange(MediaTrack* track, int selected)
@@ -369,7 +419,9 @@ static bool FakeOnSelectedChange(MediaTrack* track, int selected)
     {
         surface->SetSurfaceSelected(track, fake->isSelected);
         if (fake->isSelected)
+        {
             surface->OnTrackSelection(track);
+        }
     }
     return fake->isSelected;
 }
@@ -377,21 +429,31 @@ static bool FakeOnSelectedChange(MediaTrack* track, int selected)
 static int FakeGetTrackNumSends(MediaTrack* track, int category)
 {
     if (category > 0)
+    {
         return ToFake(track)->hardwareOutputCount;
+    }
     return category == 0 ? (int)ToFake(track)->sends.size() : 0;
 }
 
 static double FakeGetTrackSendInfo(MediaTrack* track, int category, int index, const char* name)
 {
     if (category != 0 || index < 0 || index >= (int)ToFake(track)->sends.size())
+    {
         return 0.;
+    }
     const FakeSend& send = ToFake(track)->sends[index];
     if (!strcmp(name, "P_DESTTRACK"))
+    {
         return (double)(uintptr_t)send.target;
+    }
     if (!strcmp(name, "D_VOL"))
+    {
         return send.volume;
+    }
     if (!strcmp(name, "D_PAN"))
+    {
         return send.pan;
+    }
     return !strcmp(name, "B_MUTE") && send.isMuted;
 }
 
@@ -413,7 +475,9 @@ static bool FakeGetTrackSendUIVolPan(MediaTrack* track, int index, double* volum
         return true;
     }
     if (index >= (int)ToFake(track)->sends.size())
+    {
         return false;
+    }
     *volume = ToFake(track)->sends[index].volume * fakeReaper.automationGain;
     *pan = ToFake(track)->sends[index].pan;
     return true;
@@ -422,16 +486,22 @@ static bool FakeGetTrackSendUIVolPan(MediaTrack* track, int index, double* volum
 static bool FakeSetTrackSendInfo(MediaTrack* track, int category, int index, const char* name, double value)
 {
     if (category != 0 || index < 0 || index >= (int)ToFake(track)->sends.size())
+    {
         return false;
+    }
     if (!strcmp(name, "B_MUTE"))
+    {
         ToFake(track)->sends[index].isMuted = value != 0;
+    }
     return true;
 }
 
 static int FakeCreateTrackSend(MediaTrack* track, MediaTrack* target)
 {
     if (!target) // as the SDK documents
+    {
         return ToFake(track)->hardwareOutputCount++;
+    }
     ToFake(track)->sends.push_back({target, 1., 0., false});
     return (int)ToFake(track)->sends.size() - 1;
 }
@@ -442,11 +512,15 @@ static double FakeOnSendVolumeChange(MediaTrack* track, int index, double value,
 {
     int sendIndex = index - ToFake(track)->hardwareOutputCount;
     if (sendIndex < 0)
+    {
         return value; // changes a hardware output
+    }
     FakeSend& send = ToFake(track)->sends[sendIndex];
     send.volume = isRelative ? send.volume + value : value;
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         surface->Extended(CSURF_EXT_SETSENDVOLUME, track, &index, &send.volume);
+    }
     return send.volume;
 }
 
@@ -454,11 +528,15 @@ static double FakeOnSendPanChange(MediaTrack* track, int index, double value, bo
 {
     int sendIndex = index - ToFake(track)->hardwareOutputCount;
     if (sendIndex < 0)
+    {
         return value;
+    }
     FakeSend& send = ToFake(track)->sends[sendIndex];
     send.pan = isRelative ? send.pan + value : value;
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         surface->Extended(CSURF_EXT_SETSENDPAN, track, &index, &send.pan);
+    }
     return send.pan;
 }
 
@@ -493,41 +571,61 @@ static bool FakeOnSoloChange(MediaTrack* track, int solo)
 static void FakeSoloAllTracks(int solo)
 {
     for (const std::unique_ptr<FakeTrack>& track : fakeReaper.tracks)
+    {
         track->isSoloed = solo != 0;
+    }
 }
 
 static void FakeSetSurfaceVolume(MediaTrack* track, double volume, IReaperControlSurface* ignored)
 {
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         if (surface != ignored)
+        {
             surface->SetSurfaceVolume(track, volume);
+        }
+    }
 }
 
 static void FakeSetSurfacePan(MediaTrack* track, double pan, IReaperControlSurface* ignored)
 {
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         if (surface != ignored)
+        {
             surface->SetSurfacePan(track, pan);
+        }
+    }
 }
 
 static void FakeSetSurfaceMute(MediaTrack* track, bool mute, IReaperControlSurface* ignored)
 {
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         if (surface != ignored)
+        {
             surface->SetSurfaceMute(track, mute);
+        }
+    }
 }
 
 static void FakeSetSurfaceSolo(MediaTrack* track, bool solo, IReaperControlSurface* ignored)
 {
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         if (surface != ignored)
+        {
             surface->SetSurfaceSolo(track, solo);
+        }
+    }
 }
 
 static void FakeResetAllCachedVolPanStates()
 {
     for (IReaperControlSurface* surface : fakeReaper.surfaces)
+    {
         surface->ResetCachedVolPanStates();
+    }
 }
 
 // Tells one thing at a time to all surfaces, as REAPER does.
@@ -536,23 +634,37 @@ static void FakeUpdateAllExternalSurfaces()
     fakeReaper.refreshCount++;
     std::vector<IReaperControlSurface*>& surfaces = fakeReaper.surfaces;
     for (IReaperControlSurface* surface : surfaces)
+    {
         surface->SetTrackListChange();
+    }
     for (int i = 0; i <= (int)fakeReaper.tracks.size(); i++)
     {
         MediaTrack* track = FakeTrackFromID(i, true);
         const FakeTrack* fake = ToFake(track);
         for (IReaperControlSurface* surface : surfaces)
+        {
             surface->SetSurfaceVolume(track, fake->volume);
+        }
         for (IReaperControlSurface* surface : surfaces)
+        {
             surface->SetSurfacePan(track, fake->pan);
+        }
         for (IReaperControlSurface* surface : surfaces)
+        {
             surface->SetTrackTitle(track, fake->name.c_str());
+        }
         for (IReaperControlSurface* surface : surfaces)
+        {
             surface->SetSurfaceMute(track, fake->isMuted);
+        }
         for (IReaperControlSurface* surface : surfaces)
+        {
             surface->SetSurfaceSolo(track, fake->isSoloed);
+        }
         for (IReaperControlSurface* surface : surfaces)
+        {
             surface->SetSurfaceSelected(track, fake->isSelected);
+        }
     }
 }
 
@@ -561,16 +673,22 @@ static void FakeUpdateAllExternalSurfaces()
 double GetNormalized(const FakeParameter& parameter)
 {
     if (parameter.value < parameter.middle)
+    {
         return (parameter.value - parameter.minimum) / (parameter.middle - parameter.minimum) * 0.5;
+    }
     return 0.5 + (parameter.value - parameter.middle) / (parameter.maximum - parameter.middle) * 0.5;
 }
 
 static void SetRaw(FakeParameter* parameter, double value)
 {
     if (parameter->isStuck)
+    {
         return;
+    }
     if (parameter->grid > 0)
+    {
         value = parameter->minimum + floor((value - parameter->minimum) / parameter->grid + 0.5) * parameter->grid;
+    }
     parameter->value = std::clamp(value, parameter->minimum, parameter->maximum);
 }
 
@@ -578,9 +696,13 @@ static void SetNormalized(FakeParameter* parameter, double value)
 {
     double middle = parameter->middle;
     if (value < 0.5)
+    {
         SetRaw(parameter, parameter->minimum + value * 2. * (middle - parameter->minimum));
+    }
     else
+    {
         SetRaw(parameter, middle + (value - 0.5) * 2. * (parameter->maximum - middle));
+    }
 }
 
 static FakeEffect* GetEffect(MediaTrack* track, int index)
@@ -594,7 +716,9 @@ static FakeParameter* GetParameter(MediaTrack* track, int index, int parameter)
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect || effect->isOffline || parameter < 0 || parameter >= (int)effect->parameters.size())
+    {
         return nullptr;
+    }
     return &effect->parameters[parameter];
 }
 
@@ -602,7 +726,9 @@ static void Touch(MediaTrack* track, int index, int parameter)
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect)
+    {
         return;
+    }
     effect->touchedParameter = parameter;
     fakeReaper.touch = {track, effect->guid, -1, 0, parameter};
 }
@@ -612,8 +738,12 @@ static void CloseWindow(MediaTrack* track, int index)
 {
     FakeEffect* effect = GetEffect(track, index);
     for (int i = 0; effect->window && i < (int)effect->parameters.size(); i++)
+    {
         if (effect->parameters[i].isStuck)
+        {
             Touch(track, index, i);
+        }
+    }
     effect->window = nullptr;
 }
 
@@ -622,8 +752,12 @@ static int FakeParameterFromIdent(MediaTrack* track, int index, const char* iden
 {
     const FakeEffect* effect = GetEffect(track, index);
     for (int i = 0; effect && !effect->isOffline && i < (int)effect->parameters.size(); i++)
+    {
         if (effect->parameters[i].ident == ident)
+        {
             return i;
+        }
+    }
     return -1;
 }
 
@@ -632,7 +766,9 @@ static void TouchBypass(MediaTrack* track, int index)
 {
     int bypass = FakeParameterFromIdent(track, index, ":bypass");
     if (bypass >= 0)
+    {
         Touch(track, index, bypass);
+    }
 }
 
 static int FakeEffectCount(MediaTrack* track)
@@ -655,7 +791,9 @@ static bool FakeEffectEnabled(MediaTrack* track, int index)
 static void FakeSetEffectEnabled(MediaTrack* track, int index, bool isEnabled)
 {
     if (GetEffect(track, index))
+    {
         GetEffect(track, index)->isEnabled = isEnabled;
+    }
     TouchBypass(track, index);
 }
 
@@ -668,7 +806,9 @@ static int FakeParameterCount(MediaTrack* track, int index)
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect)
+    {
         return 0;
+    }
     return effect->isOffline ? 3 : (int)effect->parameters.size(); // bypass, wet and delta
 }
 
@@ -690,9 +830,13 @@ static bool FakeParameterText(MediaTrack* track, int index, int parameter, char*
     FakeParameter* fake = GetParameter(track, index, parameter);
     text[0] = 0;
     if (fake && fake->format)
+    {
         snprintf(text, size, "%s", fake->format(fake->value).c_str());
+    }
     else if (fake)
+    {
         snprintf(text, size, "%.2f%s", fake->value, fake->unit.c_str());
+    }
     return fake != nullptr;
 }
 
@@ -700,7 +844,9 @@ static double FakeParameterNormalized(MediaTrack* track, int index, int paramete
 {
     FakeEffect* effect = GetEffect(track, index);
     if (effect && effect->isOffline && parameter < 3)
+    {
         return 0.;
+    }
     FakeParameter* fake = GetParameter(track, index, parameter);
     return fake ? GetNormalized(*fake) : -1.;
 }
@@ -710,7 +856,9 @@ FakeParameterRange(MediaTrack* track, int index, int parameter, double* minimum,
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
     if (!fake)
+    {
         return -1.;
+    }
     *minimum = fake->minimum;
     *maximum = fake->maximum;
     *middle = fake->middle;
@@ -729,7 +877,9 @@ static bool FakeParameterSteps(
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
     if (!fake || (fake->step == 0 && !fake->isToggle))
+    {
         return false;
+    }
     *step = fake->step;
     *smallStep = *largeStep = 0;
     *isToggle = fake->isToggle;
@@ -739,10 +889,14 @@ static bool FakeParameterSteps(
 static bool FakeSetParameterNormalized(MediaTrack* track, int index, int parameter, double value)
 {
     if (FakeEffectOffline(track, index) && parameter == 0)
+    {
         FakeSetEffectEnabled(track, index, value < 0.5);
+    }
     FakeParameter* fake = GetParameter(track, index, parameter);
     if (!fake)
+    {
         return false;
+    }
     SetNormalized(fake, value);
     fake->isHeld = true;
     Touch(track, index, parameter);
@@ -753,7 +907,9 @@ static bool FakeSetParameter(MediaTrack* track, int index, int parameter, double
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
     if (!fake)
+    {
         return false;
+    }
     SetRaw(fake, value);
     fake->isHeld = true;
     Touch(track, index, parameter);
@@ -766,7 +922,9 @@ static bool FakeEndParameterEdit(MediaTrack* track, int index, int parameter)
 {
     FakeParameter* fake = GetParameter(track, index, parameter);
     if (!fake)
+    {
         return false;
+    }
     fake->isHeld = false;
     Touch(track, index, parameter);
     return true;
@@ -787,8 +945,12 @@ static bool FakeEffectOpen(MediaTrack* track, int index)
 static int FakeVisibleInChain(MediaTrack* track)
 {
     for (int i = 0; i < FakeEffectCount(track); i++)
+    {
         if (GetEffect(track, i)->isInOpenChain)
+        {
             return i;
+        }
+    }
     return -1;
 }
 
@@ -801,14 +963,18 @@ static void FakeShowEffect(MediaTrack* track, int index, int flag)
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect)
+    {
         return;
+    }
     if (flag == 3 && !effect->window && !effect->isOffline)
     {
         effect->window = (HWND)(uintptr_t)++fakeReaper.windowCount;
         FocusWindow(track, index, false);
     }
     if (flag == 2)
+    {
         CloseWindow(track, index);
+    }
 }
 
 // The chain window doesn't get the focus, but a floating window of the effect does.
@@ -818,16 +984,24 @@ static void SelectInChain(MediaTrack* track, int index)
     int last = FakeVisibleInChain(track);
     FakeEffect* effect = GetEffect(track, index);
     if (last < 0 || !effect)
+    {
         return;
+    }
     GetEffect(track, last)->isInOpenChain = false;
     effect->isInOpenChain = true;
     FakeFocus* focus = &fakeReaper.focus;
     if (effect->window)
+    {
         FocusWindow(track, index, false);
+    }
     else if (focus->isInChain && focus->track == track && focus->isFocused)
+    {
         focus->guid = effect->guid;
+    }
     else if (focus->isInChain && focus->track == track)
+    {
         *focus = {};
+    }
 }
 
 // Returns false when the window of the effect is closed, or is of another project.
@@ -835,16 +1009,22 @@ static bool FindFocusedEffect(int* trackIndex, int* effectIndex)
 {
     const FakeFocus& focus = fakeReaper.focus;
     if (!focus.track || !FakeValidatePtr2(nullptr, focus.track, "MediaTrack*"))
+    {
         return false;
+    }
     *trackIndex = FakeTrackToID(focus.track, false) - 1;
     *effectIndex = focus.special;
     if (focus.special || focus.item >= 0)
+    {
         return true;
+    }
     for (int i = 0; i < FakeEffectCount(focus.track); i++)
     {
         const FakeEffect* effect = GetEffect(focus.track, i);
         if (memcmp(&effect->guid, &focus.guid, sizeof(GUID)))
+        {
             continue;
+        }
         *effectIndex = i;
         return focus.isInChain ? effect->isInOpenChain : effect->window != nullptr;
     }
@@ -856,19 +1036,25 @@ static bool FindTouchedParameter(int* trackIndex, int* item, int* effectIndex, i
 {
     const FakeTouch& touch = fakeReaper.touch;
     if (!touch.track || !FakeValidatePtr2(nullptr, touch.track, "MediaTrack*"))
+    {
         return false;
+    }
     *trackIndex = FakeTrackToID(touch.track, false) - 1;
     *item = touch.item;
     *effectIndex = touch.special;
     *parameter = touch.parameter;
     if (touch.special || touch.item >= 0)
+    {
         return true;
+    }
     for (int i = 0; i < FakeEffectCount(touch.track); i++)
+    {
         if (!memcmp(&GetEffect(touch.track, i)->guid, &touch.guid, sizeof(GUID)))
         {
             *effectIndex = i;
             return true;
         }
+    }
     return false;
 }
 
@@ -879,7 +1065,9 @@ static bool FakeGetTouchedOrFocusedEffect(int mode, int* track, int* item, int* 
         fakeReaper.calls.touchedParameter++;
         *take = -1;
         if (FindTouchedParameter(track, item, effect, state))
+        {
             return true;
+        }
         *track = *item = *effect = *state = -1;
         return false;
     }
@@ -888,7 +1076,9 @@ static bool FakeGetTouchedOrFocusedEffect(int mode, int* track, int* item, int* 
     *take = 0;
     *state = fakeReaper.focus.isFocused ? 0 : 1;
     if (FindFocusedEffect(track, effect))
+    {
         return true;
+    }
     *track = *item = *take = *effect = -1;
     return false;
 }
@@ -909,6 +1099,7 @@ static int FakeGetFocusedEffect2(int* track, int* item, int* effect)
 static int FakeAddEffect(MediaTrack* track, const char* name, bool, int)
 {
     for (const FakeEffect& installed : fakeReaper.installedEffects)
+    {
         if (std::count(installed.searches.begin(), installed.searches.end(), name))
         {
             static int id = 1000;
@@ -916,16 +1107,21 @@ static int FakeAddEffect(MediaTrack* track, const char* name, bool, int)
             effects.push_back(installed);
             effects.back().guid.Data1 = ++id;
             if (!fakeReaper.undoBlockDepth)
+            {
                 fakeReaper.undoPoints.push_back("Add FX");
+            }
             return (int)effects.size() - 1;
         }
+    }
     return -1;
 }
 
 static bool FakeDeleteEffect(MediaTrack* track, int index)
 {
     if (!GetEffect(track, index))
+    {
         return false;
+    }
     ToFake(track)->effects.erase(ToFake(track)->effects.begin() + index);
     return true;
 }
@@ -935,14 +1131,18 @@ static bool FakeSetPreset(MediaTrack* track, int index, int preset)
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect || preset != -2)
+    {
         return false;
+    }
     for (const FakeEffect& factory : fakeReaper.factoryEffects)
+    {
         if (factory.identifier == effect->identifier)
         {
             effect->parameters = factory.parameters;
             effect->bandTypes = factory.bandTypes;
             effect->areBandsOn = factory.areBandsOn;
         }
+    }
     Touch(track, index, effect->touchedParameter);
     return true;
 }
@@ -956,7 +1156,9 @@ static void FakeBeginUndoBlock(ReaProject*)
 static void FakeEndUndoBlock(ReaProject*, const char* description, int flags)
 {
     if (--fakeReaper.undoBlockDepth == 0 && (flags & UNDO_STATE_FX))
+    {
         fakeReaper.undoPoints.push_back(description);
+    }
 }
 
 // The band of a name such as BANDTYPE3, or -1
@@ -964,7 +1166,9 @@ static int GetBandNumber(const FakeEffect* effect, const char* name, const char*
 {
     size_t size = strlen(prefix);
     if (!effect || effect->isOffline || strncmp(name, prefix, size))
+    {
         return -1;
+    }
     int band = atoi(name + size);
     return band < (int)effect->bandTypes.size() ? band : -1;
 }
@@ -977,15 +1181,25 @@ static bool FakeGetEffectConfig(MediaTrack* track, int index, const char* name, 
     int enabledBand = GetBandNumber(effect, name, "BANDENABLED");
     value[0] = 0;
     if (effect && !strcmp(name, "fx_ident")) // is empty while the effect is offline
+    {
         snprintf(value, size, "%s", effect->isOffline ? "" : effect->identifier.c_str());
+    }
     else if (effect && !strcmp(name, "fx_name"))
+    {
         snprintf(value, size, "%s", effect->name.c_str());
+    }
     else if (typeBand >= 0)
+    {
         snprintf(value, size, "%d", effect->bandTypes[typeBand]);
+    }
     else if (enabledBand >= 0)
+    {
         snprintf(value, size, "%d", effect->areBandsOn[enabledBand] ? 1 : 0);
+    }
     else
+    {
         return false;
+    }
     return true;
 }
 
@@ -995,18 +1209,26 @@ static bool FakeSetEffectConfig(MediaTrack* track, int index, const char* name, 
     if (!strcmp(name, "chain_sel"))
     {
         if (fakeReaper.hasChainSelection)
+        {
             SelectInChain(track, atoi(value));
+        }
         return fakeReaper.hasChainSelection;
     }
     FakeEffect* effect = GetEffect(track, index);
     int typeBand = GetBandNumber(effect, name, "BANDTYPE");
     int enabledBand = GetBandNumber(effect, name, "BANDENABLED");
     if (typeBand >= 0 || enabledBand >= 0)
+    {
         effect->hasHiddenChange = true;
+    }
     if (typeBand >= 0)
+    {
         effect->bandTypes[typeBand] = atoi(value);
+    }
     if (enabledBand >= 0)
+    {
         effect->areBandsOn[enabledBand] = atoi(value) != 0;
+    }
     return false;
 }
 
@@ -1029,16 +1251,22 @@ static bool FakeGetEqParameter(
 {
     const FakeEffect* effect = GetEffect(track, index);
     if (!effect || effect->isOffline || effect->bandTypes.empty())
+    {
         return false;
+    }
     int band = parameter / 3;
     *bandType = *parameterType = -1;
     *bandIndex = 0;
     *value = 0;
     if (band >= (int)effect->bandTypes.size())
+    {
         return true;
+    }
     *bandType = GetEqBandType(effect->bandTypes[band]);
     for (int i = 0; i < band; i++)
+    {
         *bandIndex += GetEqBandType(effect->bandTypes[i]) == *bandType;
+    }
     *parameterType = parameter % 3;
     *value = GetNormalized(effect->parameters[parameter]);
     return true;
@@ -1051,7 +1279,9 @@ FakeSetEqParameter(MediaTrack* track, int index, int bandType, int bandIndex, in
 {
     FakeEffect* effect = GetEffect(track, index);
     if (!effect || effect->isOffline || effect->bandTypes.empty() || bandType != 2)
+    {
         return false;
+    }
     int band = 0;
     for (;; band++)
     {
@@ -1070,10 +1300,14 @@ FakeSetEqParameter(MediaTrack* track, int index, int bandType, int bandIndex, in
             }
         }
         if (GetEqBandType(effect->bandTypes[band]) == bandType && bandIndex-- == 0)
+        {
             break;
+        }
     }
     if (parameterType < 0 || parameterType > 2)
+    {
         return true;
+    }
     FakeParameter* parameter = &effect->parameters[band * 3 + parameterType];
     parameter->isStuck = false;
     SetNormalized(parameter, value);
@@ -1109,14 +1343,18 @@ static void FakeMain_OnCommand(int command, int)
 {
     fakeReaper.commands.push_back(command);
     if (fakeReaper.onCommand)
+    {
         fakeReaper.onCommand();
+    }
 }
 
 static void FakeKbd_OnMidiEvent(MIDI_event_t* event, int)
 {
     fakeReaper.actionEvents.push_back(Bytes(event->midi_message, event->midi_message + 3));
     if (fakeReaper.onCommand)
+    {
         fakeReaper.onCommand();
+    }
 }
 
 static void FakeOnArrow(int, bool)
@@ -1298,7 +1536,9 @@ void ClickFakeEffect(int track, int effect)
 {
     FakeEffect* clicked = &fakeReaper.tracks[track]->effects[effect];
     if (!clicked->window)
+    {
         clicked->window = (HWND)(uintptr_t)(1000 + 100 * track + effect);
+    }
     FocusWindow(GetFakeTrack(track), effect, false);
 }
 
@@ -1306,7 +1546,9 @@ void ClickFakeEffectInChain(int track, int effect)
 {
     std::vector<FakeEffect>& effects = fakeReaper.tracks[track]->effects;
     for (int i = 0; i < (int)effects.size(); i++)
+    {
         effects[i].isInOpenChain = i == effect;
+    }
     FocusWindow(GetFakeTrack(track), effect, true);
 }
 

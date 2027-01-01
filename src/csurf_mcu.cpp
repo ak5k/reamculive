@@ -219,7 +219,9 @@ static bool IsOutputTrackName(const char* name)
 {
     char text[TEXT_SIZE] = "";
     for (int i = 0; i < TEXT_SIZE - 1 && name[i]; i++)
+    {
         text[i] = (char)tolower((unsigned char)name[i]);
+    }
     return strstr(text, "mcu") && strstr(text, "live");
 }
 
@@ -232,7 +234,9 @@ static void ResolveOutputTrack()
     GetProjExtState(0, "ak5k", "mculiveout", text, TEXT_SIZE);
     bool hasSaved = text[0] != 0;
     if (hasSaved)
+    {
         stringToGuid(text, &saved);
+    }
 
     g_output_track = nullptr;
     MediaTrack* named = nullptr;
@@ -246,7 +250,9 @@ static void ResolveOutputTrack()
             return;
         }
         if (!named && GetTrackName(track, text, TEXT_SIZE) && IsOutputTrackName(text))
+        {
             named = track;
+        }
     }
 
     if (named)
@@ -260,13 +266,17 @@ static void ResolveOutputTrack()
 static void ValidateOutputTrack()
 {
     if (g_output_track && !ValidatePtr2(0, g_output_track, "MediaTrack*"))
+    {
         ResolveOutputTrack();
+    }
 }
 
 static MediaTrack* GetTrackFromID(int idx)
 {
     if (idx == 0 && g_output_track)
+    {
         return g_output_track;
+    }
     return CSurf_TrackFromID(idx, true);
 }
 
@@ -323,7 +333,9 @@ static int CopyDisplayText(char* out, const char* text, int size)
     {
         unsigned char c = (unsigned char)*text;
         if ((c & 0xc0) == 0x80) // inside a UTF-8 character
+        {
             continue;
+        }
         out[length++] = c < 0x80 ? *text : '?';
     }
     return length;
@@ -333,18 +345,26 @@ static void FormatVolume(double volume, char text[VALUE_TEXT_SIZE])
 {
     int tenths = (int)floor(VAL2DB(volume) * 10. + 0.5);
     if (tenths <= -1500) // the lowest value of VAL2DB
+    {
         snprintf(text, VALUE_TEXT_SIZE, "-inf");
+    }
     else
+    {
         snprintf(text, VALUE_TEXT_SIZE, "%s%d.%d", tenths < 0 ? "-" : "", abs(tenths) / 10, abs(tenths) % 10);
+    }
 }
 
 static void FormatPan(double pan, char text[VALUE_TEXT_SIZE])
 {
     int percent = (int)floor(fabs(pan) * 100. + 0.5);
     if (percent == 0)
+    {
         snprintf(text, VALUE_TEXT_SIZE, "C");
+    }
     else
+    {
         snprintf(text, VALUE_TEXT_SIZE, "%d%c", percent, pan < 0 ? 'L' : 'R');
+    }
 }
 
 // Fits in a strip: 0.0 ^, -12.3^, -120 ^ or 123456^
@@ -355,10 +375,14 @@ static void AddPickupMark(char text[VALUE_TEXT_SIZE], char mark)
     {
         length = STRIP_TEXT_SIZE - 2;
         if (text[length - 1] == '.')
+        {
             length--;
+        }
     }
     if (length < STRIP_TEXT_SIZE - 2)
+    {
         text[length++] = ' ';
+    }
     text[length++] = mark;
     text[length] = 0;
 }
@@ -366,13 +390,17 @@ static void AddPickupMark(char text[VALUE_TEXT_SIZE], char mark)
 static int GetSendIndex(MediaTrack* src, MediaTrack* dst)
 {
     if (!dst)
+    {
         return -1;
+    }
     int count = GetTrackNumSends(src, 0);
     for (int i = 0; i < count; i++)
     {
         MediaTrack* target = (MediaTrack*)(uintptr_t)GetTrackSendInfo_Value(src, 0, i, "P_DESTTRACK");
         if (target == dst)
+        {
             return i;
+        }
     }
     return -1;
 }
@@ -403,7 +431,9 @@ static void CutLastBrackets(char* name)
 {
     char* bracket = strrchr(name, '(');
     if (bracket && bracket - name > 1 && bracket[-1] == ' ')
+    {
         bracket[-1] = 0;
+    }
 }
 
 // Gets "ReaComp" for "VST: ReaComp (Cockos)", or the name that the user gave it.
@@ -413,13 +443,19 @@ static void GetShortEffectName(MediaTrack* track, int effect, char name[TEXT_SIZ
     TrackFX_GetFXName(track, effect, name, TEXT_SIZE);
     TrackFX_GetNamedConfigParm(track, effect, "fx_name", original, TEXT_SIZE);
     if (strcmp(name, original))
+    {
         return;
+    }
     if (strstr(name, " out)")) // the number of outputs, such as "(32 out)"
+    {
         CutLastBrackets(name);
+    }
     CutLastBrackets(name); // the maker
     const char* type = strstr(name, ": ");
     if (type)
+    {
         memmove(name, type + 2, strlen(type + 2) + 1);
+    }
 }
 
 // Returns the size of the words that all names start with, such as "Band 1 ",
@@ -432,22 +468,34 @@ static int GetSharedWordsSize(const char names[STRIP_COUNT][TEXT_SIZE])
     for (int i = 0; i < STRIP_COUNT; i++)
     {
         if (!names[i][0])
+        {
             continue;
+        }
         areAllShort = areAllShort && strlen(names[i]) < STRIP_TEXT_SIZE;
         if (count++ == 0)
+        {
             first = names[i];
+        }
     }
     if (count < 2 || areAllShort)
+    {
         return 0;
+    }
 
     int size = 0;
     for (int i = 0; first[i]; i++)
     {
         for (int k = 0; k < STRIP_COUNT; k++)
+        {
             if (names[k][0] && names[k][i] != first[i])
+            {
                 return size;
+            }
+        }
         if (first[i] == ' ')
+        {
             size = i + 1;
+        }
     }
     return size;
 }
@@ -460,7 +508,9 @@ static int FindEffect(MediaTrack* track, const GUID* wanted)
     {
         const GUID* guid = TrackFX_GetFXGUID(track, i);
         if (guid && !memcmp(guid, wanted, sizeof(GUID)))
+        {
             return i;
+        }
     }
     return -1;
 }
@@ -469,7 +519,9 @@ static int FindEffect(MediaTrack* track, const GUID* wanted)
 static int FindEffectInProject(ReaProject* project, MediaTrack* track, const GUID* wanted)
 {
     if (!track || !ValidatePtr2(project, project, "ReaProject*") || !ValidatePtr2(project, track, "MediaTrack*"))
+    {
         return -1;
+    }
     return FindEffect(track, wanted);
 }
 
@@ -481,10 +533,14 @@ static MediaTrack* FindEffectTrack(int trackId, int item, int effect, GUID* guid
     // Effects for the input have 0x1000000 added to their number, and effects in
     // containers 0x2000000.
     if (!track || effect < 0 || effect >= TrackFX_GetCount(track))
+    {
         return nullptr;
+    }
     const GUID* found = TrackFX_GetFXGUID(track, effect);
     if (!found)
+    {
         return nullptr;
+    }
     *guid = *found;
     return track;
 }
@@ -502,7 +558,9 @@ static FocusedEffect GetFocusedEffect()
     {
         int state = 0;
         if (!GetTouchedOrFocusedFX(1, &track, &item, &take, &effect, &state))
+        {
             return {};
+        }
         track++;
         isFocused = !(state & 1);
     }
@@ -510,7 +568,9 @@ static FocusedEffect GetFocusedEffect()
     {
         int state = GetFocusedFX2(&track, &item, &effect);
         if (!(state & 1))
+        {
             return {};
+        }
         isFocused = !(state & 4);
     }
 
@@ -528,7 +588,9 @@ static TouchedParameter GetTouchedParameter()
     int effect = -1;
     TouchedParameter touched = {};
     if (!GetTouchedOrFocusedFX || !GetTouchedOrFocusedFX(0, &track, &item, &take, &effect, &touched.parameter))
+    {
         return {};
+    }
     touched.track = FindEffectTrack(track + 1, item, effect, &touched.guid);
     touched.project = EnumProjects(-1, nullptr, 0);
     return touched;
@@ -572,13 +634,17 @@ static bool GetTargetValue(const Target* target, double* value)
     case TARGET_VOLUME:
     case TARGET_PAN:
         if (!GetTrackUIVolPan(target->track, &volume, &pan))
+        {
             return false;
+        }
         *value = IsPan(target->type) ? pan : volume;
         return true;
     case TARGET_SEND_VOLUME:
     case TARGET_SEND_PAN:
         if (!GetTrackSendUIVolPan(target->track, target->send, &volume, &pan))
+        {
             return false;
+        }
         *value = IsPan(target->type) ? pan : volume;
         return true;
     case TARGET_PARAMETER:
@@ -618,7 +684,9 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
     double value = 0;
     memset(text, 0, VALUE_TEXT_SIZE);
     if (!GetTargetValue(target, &value))
+    {
         return;
+    }
     switch (target->type)
     {
     case TARGET_VOLUME:
@@ -635,7 +703,9 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
         TrackFX_GetFormattedParamValue(target->track, target->effect, target->parameter, formatted, TEXT_SIZE);
         int length = CopyDisplayText(text, formatted, STRIP_TEXT_SIZE - 1);
         while (length > 0 && (text[length - 1] == ' ' || text[length - 1] == '.'))
+        {
             text[--length] = 0;
+        }
         break;
     }
     case TARGET_EQ:
@@ -649,9 +719,13 @@ static void GetTargetName(const Target* target, char name[TEXT_SIZE])
 {
     name[0] = 0;
     if (target->type == TARGET_PARAMETER)
+    {
         TrackFX_GetParamName(target->track, target->effect, target->parameter, name, TEXT_SIZE);
+    }
     else if (target->type == TARGET_EQ)
+    {
         GetEqControlName(&target->eq, name);
+    }
 }
 
 // Where a fader is when it shows the value, or -1 when there is none
@@ -659,9 +733,13 @@ static int GetTargetPos(const Target* target)
 {
     double value = 0;
     if (!GetTargetValue(target, &value))
+    {
         return -1;
+    }
     if (IsEffectTarget(target->type))
+    {
         return normalizedToInt14(value);
+    }
     return IsPan(target->type) ? panToInt14(value) : volToInt14(value);
 }
 
@@ -675,8 +753,12 @@ static int GetEqToInsert(int configFlags)
 static int GetLowestMode(int modemask)
 {
     for (int mode = MODE_TRACK; mode <= MODE_PLUGIN; mode++)
+    {
         if (modemask & 1 << (mode - 1))
+        {
             return mode;
+        }
+    }
     return MODE_TRACK;
 }
 
@@ -693,7 +775,7 @@ public:
     int m_cfg_flags; // CONFIG_FLAG_FADER_TOUCH_MODE etc
     int m_motor_delay_ms;
     std::unique_ptr<ThreadedMidiOutput> m_midiout;
-    bool m_is_output_lost = false; // the unit was so far behind that a message was dropped
+    bool m_is_output_lost = false;  // the unit was so far behind that a message was dropped
     bool m_is_display_known = true; // false when a script sent SysEx, which can write the display, too
     midi_Input* m_midiin = nullptr;
     std::unique_ptr<MidiInbox> m_inbox; // for scripts
@@ -799,9 +881,13 @@ public:
     int GetEqBand() const
     {
         if (m_mode != MODE_PLUGIN)
+        {
             return 0;
+        }
         if (IsEqShown())
+        {
             return m_parameter_page + 1;
+        }
         return m_is_following_eq ? -1 : 0;
     }
 
@@ -810,9 +896,13 @@ public:
     {
         int id = CSurf_TrackToID(track, true);
         if (id == 0)
+        {
             return MASTER_FADER < m_size ? MASTER_FADER : -1;
+        }
         if (m_mode == MODE_PLUGIN)
+        {
             return -1;
+        }
         id -= GetBankOffset();
         return id >= 0 && id < STRIP_COUNT && id < m_size ? id : -1;
     }
@@ -825,9 +915,13 @@ public:
         {
             CSurf_MCULive* mcu = g_mcu_list[i];
             if (mcu->m_is_mcuex || !mcu->m_is_default)
+            {
                 continue;
+            }
             if (placesLeft == 0)
+            {
                 return mcu;
+            }
             placesLeft--;
         }
         return nullptr;
@@ -847,23 +941,33 @@ public:
         bool wasReading = g_is_reading_touch;
         g_is_reading_touch = FindParameterUnit() != nullptr;
         if (!g_is_reading_touch)
+        {
             return;
+        }
         g_reported_touch = GetTouchedParameter();
         if (!wasReading)
+        {
             g_ignored_touch = g_reported_touch; // nobody knows who made it
+        }
         else if (
             g_reported_touch.project == g_ignored_touch.project && !IsSameParameter(&g_reported_touch, &g_ignored_touch)
         )
+        {
             g_ignored_touch = {}; // the user has touched something else, so this one counts next time
+        }
     }
 
     static void MarkOwnTouch()
     {
         if (!FindParameterUnit())
+        {
             return;
+        }
         TouchedParameter answer = GetTouchedParameter();
         if (answer.track && !IsSameParameter(&answer, &g_reported_touch))
+        {
             g_ignored_touch = answer;
+        }
     }
 
     bool IsShowing(MediaTrack* track, const GUID* guid) const
@@ -881,10 +985,14 @@ public:
             || !mcu->IsShowing(g_reported_touch.track, &g_reported_touch.guid)
             || IsSameParameter(&g_reported_touch, &g_last_touch)
             || IsSameParameter(&g_reported_touch, &g_ignored_touch))
+        {
             return;
+        }
         EffectPlace effect = mcu->FindShownEffect();
         if (effect.parameterCount > 0 && !IsBypass(g_reported_touch.track, effect.index, g_reported_touch.parameter))
+        {
             g_last_touch = g_reported_touch;
+        }
     }
 
     // Whether the last touch is in the shown effect, and that has the parameter now
@@ -903,21 +1011,31 @@ public:
         if (!m_is_default)
         {
             if (m_master_control == MASTER_PARAMETER)
+            {
                 SetMasterControl(MASTER_NOTHING, {});
+            }
             return;
         }
         if (IsFaderHeld(MASTER_FADER, m_now))
+        {
             return;
+        }
         if (FindParameterUnit() == this && HasLastTouch())
+        {
             SetMasterControl(MASTER_PARAMETER, g_last_touch);
+        }
         else
+        {
             SetMasterControl(FindMasterUnit(0) == this ? MASTER_VOLUME : MASTER_NOTHING, {});
+        }
     }
 
     void SetMasterControl(int control, TouchedParameter parameter)
     {
         if (control == m_master_control && IsSameParameter(&parameter, &m_master_parameter))
+        {
             return;
+        }
         ReleaseMasterParameter();
         m_master_control = control;
         m_master_parameter = parameter;
@@ -925,7 +1043,9 @@ public:
         m_master_change_time = m_now;
         m_pan_lastpos[MASTER_FADER] = -1; // so that REAPER's next one moves the motor
         if (HasMasterMotor() && !IsFaderHeld(MASTER_FADER, m_now))
+        {
             SendMotor(MASTER_FADER, GetMasterPos());
+        }
     }
 
     bool HasMasterMotor() const
@@ -945,9 +1065,13 @@ public:
     bool IsMasterMoveIgnored() const
     {
         if (m_master_change_time == 0)
+        {
             return false;
+        }
         if (HasTouchState(MASTER_FADER))
+        {
             return true;
+        }
         return AreMotorsOn() && m_now - m_master_change_time < FADER_REPOS_SECONDS;
     }
 
@@ -957,7 +1081,9 @@ public:
     {
         m_master_change_time = m_now;
         if (IsFaderHeld(MASTER_FADER, m_now))
+        {
             SetMasterControl(MASTER_NOTHING, {});
+        }
         UpdateMasterFader();
     }
 
@@ -975,7 +1101,9 @@ public:
         {
             target.track = GetTrackFromID(0);
             if (target.track)
+            {
                 target.type = IsFlipped() ? TARGET_PAN : TARGET_VOLUME;
+            }
         }
         else if (m_master_control == MASTER_PARAMETER)
         {
@@ -991,7 +1119,9 @@ public:
     bool IsOnMasterFader(MediaTrack* track) const
     {
         if (MASTER_FADER >= m_size || m_master_control != MASTER_VOLUME)
+        {
             return false;
+        }
         return g_output_track ? track == g_output_track : CSurf_TrackToID(track, true) == 0;
     }
 
@@ -1016,15 +1146,21 @@ public:
     Target GetTarget(int control, int strip, EffectPlace effect) const
     {
         if (strip == MASTER_FADER)
+        {
             return GetMasterTarget();
+        }
         if (m_mode == MODE_PLUGIN)
+        {
             return GetEffectTarget(control, strip, effect);
+        }
 
         bool isPan = (control == CONTROL_FADER) == IsFlipped();
         Target target = {};
         target.track = GetTrackFromID(strip + GetBankOffset());
         if (!target.track)
+        {
             return target;
+        }
         if (m_mode != MODE_SENDS)
         {
             target.type = isPan ? TARGET_PAN : TARGET_VOLUME;
@@ -1032,7 +1168,9 @@ public:
         }
         int idx = GetSendIndex(target.track, GetSelectedTrack(0, 0));
         if (idx < 0)
+        {
             return target;
+        }
         target.type = isPan ? TARGET_SEND_PAN : TARGET_SEND_VOLUME;
         target.send = GetSurfaceSendIndex(target.track, idx);
         return target;
@@ -1052,7 +1190,9 @@ public:
             int mapped = GetMappedParameter(&m_mapping, control, number);
             target.parameter = mapped < 0 ? number : mapped;
             if (target.parameter < count)
+            {
                 target.type = TARGET_PARAMETER;
+            }
             return target;
         }
 
@@ -1063,7 +1203,9 @@ public:
             target.eq.id = EQ_GAIN;
         }
         if (count == 0 || count != m_equalizer.parameterCount || !HasEqControl(&target.eq))
+        {
             return target;
+        }
         target.type = TARGET_EQ;
         target.parameter = GetEqParameter(&target.eq);
         return target;
@@ -1077,7 +1219,9 @@ public:
         Target target = GetTarget(CONTROL_FADER, fader);
         int pos = GetTargetPos(&target);
         if (from < 0 || pos < 0)
+        {
             return false;
+        }
         if (IsEffectTarget(target.type))
         {
             const ParameterMove* move =
@@ -1085,7 +1229,9 @@ public:
             if (move->parameter == target.parameter
                 && normalizedToInt14(move->wanted) == from
                 && normalizedToInt14(move->result) == pos)
+            {
                 return true;
+            }
         }
         return pos >= std::min(from, to) - PICKUP_TOLERANCE && pos <= std::max(from, to) + PICKUP_TOLERANCE;
     }
@@ -1098,11 +1244,17 @@ public:
         GetTargetText(&target, text);
         int pos = m_known_pos[fader];
         if (!text[0] || AreMotorsOn() || IsInControl(fader, pos, pos))
+        {
             return;
+        }
         if (pos < 0)
+        {
             AddPickupMark(text, '?');
+        }
         else
+        {
             AddPickupMark(text, pos < GetTargetPos(&target) ? '^' : 'v');
+        }
     }
 
     bool AreMotorsOn() const
@@ -1139,7 +1291,9 @@ public:
         memcpy(message + 5, data, size);
         message[5 + size] = 0xf7;
         if (!m_midiout->SendBytes(message, 6 + size))
+        {
             m_is_output_lost = true;
+        }
     }
 
     void SetMeterMode(int strip)
@@ -1159,7 +1313,9 @@ public:
     bool IsOnDisplay(int pos, const char* text, int pad) const
     {
         if (m_is_output_lost || !m_is_display_known || !text || pos < 0 || pos >= DISPLAY_SIZE)
+        {
             return false;
+        }
         pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
         char padded[DISPLAY_SIZE];
         memset(padded, ' ', sizeof(padded));
@@ -1171,13 +1327,17 @@ public:
     void UpdateMackieDisplay(int pos, const char* text, int pad)
     {
         if (!text || pos < 0 || pos >= DISPLAY_SIZE)
+        {
             return;
+        }
         pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
 
         memset(m_display + pos, ' ', pad);
         CopyDisplayText(m_display + pos, text, pad);
         if (!m_midiout)
+        {
             return;
+        }
 
         // One message per row, as a message holds up to 100 characters.
         for (int sent = 0; sent < pad;)
@@ -1216,7 +1376,9 @@ public:
         m_is_value_display_stale = true;
 
         if (!m_midiout)
+        {
             return;
+        }
 
         if (!m_is_mcuex)
         {
@@ -1227,7 +1389,9 @@ public:
         UpdateModeLeds();
         ResetPage();
         for (int strip = 0; strip < STRIP_COUNT; strip++)
+        {
             SetMeterMode(strip);
+        }
     }
 
     void OnMCUReset(MIDI_event_t* evt)
@@ -1240,7 +1404,9 @@ public:
             || memcmp(bytes, header, sizeof(header))
             || (bytes[4] != 0x14 && bytes[4] != 0x15)
             || bytes[5] != 0x01)
+        {
             return;
+        }
         MCUReset();
         g_is_refresh_needed = true;
     }
@@ -1249,7 +1415,9 @@ public:
     {
         m_fader_lastmove = m_now;
         if (!m_fader_has_sensor[fader])
+        {
             m_fader_lasttouch[fader] = m_now;
+        }
 
         int lastPos = m_known_pos[fader] < 0 ? value : m_known_pos[fader];
         m_known_pos[fader] = value;
@@ -1257,7 +1425,9 @@ public:
         // A unit pulls a released fader back to where it was last sent, so a motor
         // that has to stay still needs every move, whatever comes of it.
         if (!AreMotorsOn() && m_midiout)
+        {
             SendFader(fader, value);
+        }
 
         bool isIgnored = (m_cfg_flags & CONFIG_FLAG_FADER_TOUCH_MODE) && !m_fader_touchstate[fader];
 
@@ -1267,13 +1437,17 @@ public:
             {
                 m_fader_pos[fader] = value;
                 if (AreMotorsOn() && m_midiout)
+                {
                     SendFader(fader, value); // keeps the motor where the user put it
+                }
             }
             return;
         }
 
         if (fader > MASTER_FADER)
+        {
             return;
+        }
         if (isIgnored || (fader == MASTER_FADER && IsMasterMoveIgnored()))
         {
             m_repos_faders = AreMotorsOn();
@@ -1282,7 +1456,9 @@ public:
         m_fader_pos[fader] = value;
         m_is_picked_up[fader] = AreMotorsOn() || IsInControl(fader, lastPos, value);
         if (!m_is_picked_up[fader])
+        {
             return;
+        }
 
         Target target = GetTarget(CONTROL_FADER, fader);
         m_moved_tracks[CONTROL_FADER][fader] = target.track;
@@ -1294,13 +1470,21 @@ public:
             return;
         }
         if (AreMotorsOn() && m_midiout)
+        {
             SendMotor(fader, value);
+        }
         if (target.type == TARGET_EQ && target.eq.band != m_parameter_page)
+        {
             SetParameterPage(target.eq.band);
+        }
         if (IsEffectTarget(target.type))
+        {
             SetParameter(CONTROL_FADER, fader, &target, value / FADER_MAX);
+        }
         else
+        {
             SetTargetValue(&target, IsPan(target.type) ? int14ToPan(value) : int14ToVol(value), false);
+        }
     }
 
     void OnRotaryEncoder(int encoder, int value)
@@ -1309,26 +1493,38 @@ public:
         m_pan_lasttouch[encoder] = m_now;
         m_encoder_pos[encoder] = steps;
         if (!m_is_default)
+        {
             return;
+        }
 
         Target target = GetTarget(CONTROL_ENCODER, encoder);
         m_moved_tracks[CONTROL_ENCODER][encoder] = target.track;
         m_moved_types[CONTROL_ENCODER][encoder] = target.type;
         double change = steps / 31.0;
         if (target.type == TARGET_PARAMETER)
+        {
             TurnParameter(encoder, &target, steps);
+        }
         else if (target.type == TARGET_EQ)
+        {
             TurnEq(encoder, &target, steps);
+        }
         else
+        {
             SetTargetValue(&target, IsPan(target.type) ? change : change * 11.0, true);
+        }
     }
 
     void SetParameter(int control, int strip, const Target* target, double value)
     {
         if (target->type == TARGET_EQ)
+        {
             SetEqGain(&target->eq, value);
+        }
         else
+        {
             TrackFX_SetParamNormalized(target->track, target->effect, target->parameter, value);
+        }
         RememberMove(control, strip, target, value);
     }
 
@@ -1336,7 +1532,9 @@ public:
     {
         ParameterMove* move = strip == MASTER_FADER ? &m_master_move : &m_parameter_moves[control][strip];
         if (move->isHeld && move->parameter != target->parameter)
+        {
             ReleaseParameter(move, target->track, target->effect);
+        }
         move->parameter = target->parameter;
         move->wanted = wanted;
         GetTargetValue(target, &move->result);
@@ -1370,7 +1568,9 @@ public:
             &isToggle
         );
         if (hasSteps && isToggle)
+        {
             step = maximum - minimum;
+        }
         // JSFX report the resolution of continuous parameters as their step.
         if (hasSteps && step >= PARAMETER_STEP * (maximum - minimum))
         {
@@ -1384,7 +1584,9 @@ public:
         double value = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
         const ParameterMove* move = &m_parameter_moves[CONTROL_ENCODER][encoder];
         if (move->parameter == target->parameter && move->result == value)
+        {
             value = move->wanted;
+        }
         SetParameter(CONTROL_ENCODER, encoder, target, std::clamp(value + steps * PARAMETER_STEP, 0.0, 1.0));
     }
 
@@ -1392,16 +1594,24 @@ public:
     {
         TouchedParameter held = {track, nullptr, *guid, parameter};
         if (m_master_move.isHeld && IsSameParameter(&held, &m_master_parameter))
+        {
             return true;
+        }
         if (!IsShowing(track, guid))
+        {
             return false;
+        }
         for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
+        {
             for (int strip = 0; strip < STRIP_COUNT; strip++)
             {
                 const ParameterMove* move = &m_parameter_moves[control][strip];
                 if (move->isHeld && move->parameter == parameter)
+                {
                     return true;
+                }
             }
+        }
         return false;
     }
 
@@ -1413,10 +1623,16 @@ public:
         released->isHeld = false;
         const GUID* guid = effect >= 0 ? TrackFX_GetFXGUID(track, effect) : nullptr;
         if (!guid || released->parameter < 0)
+        {
             return;
+        }
         for (const CSurf_MCULive* mcu : g_mcu_list)
+        {
             if (mcu->IsHolding(track, guid, released->parameter))
+            {
                 return;
+            }
+        }
         TrackFX_EndParamEdit(track, effect, released->parameter);
     }
 
@@ -1425,22 +1641,30 @@ public:
     {
         int effect = GetEffectIndex();
         for (int control = CONTROL_FADER; control <= CONTROL_ENCODER; control++)
+        {
             for (int strip = 0; strip < STRIP_COUNT; strip++)
             {
                 ParameterMove* move = &m_parameter_moves[control][strip];
                 if (!move->isHeld)
+                {
                     continue;
+                }
                 bool isTouched =
                     control == CONTROL_FADER ? IsFaderTouched(strip, m_now) : IsEncoderTouched(strip, m_now);
                 if (!isTouched || isForced)
+                {
                     ReleaseParameter(move, m_effect_track, effect);
+                }
             }
+        }
     }
 
     void ReleaseMasterParameter()
     {
         if (m_master_move.isHeld)
+        {
             ReleaseParameter(&m_master_move, m_master_parameter.track, FindMasterEffect().index);
+        }
     }
 
     bool IsFollowingFocus() const
@@ -1457,15 +1681,25 @@ public:
         g_focus = GetFocusedEffect();
         if (!g_focus.isFocused
             || (last.isFocused && IsSameEffect(last.track, &last.guid, g_focus.track, &g_focus.guid)))
+        {
             return;
+        }
         bool isShown = false;
         for (const CSurf_MCULive* mcu : g_mcu_list)
+        {
             isShown = isShown || mcu->IsShowing(g_focus.track, &g_focus.guid);
+        }
         for (CSurf_MCULive* mcu : g_mcu_list)
+        {
             if (!isShown)
+            {
                 mcu->m_next_effect = g_focus;
+            }
             else if (mcu->IsShowing(g_focus.track, &g_focus.guid))
+            {
                 mcu->m_next_effect = {};
+            }
+        }
     }
 
     // Decides what plug-in mode shows: an effect of the track that was selected last,
@@ -1489,7 +1723,9 @@ public:
         // Also after adding or removing a band, or when the effect goes offline or online
         EffectPlace effect = FindShownEffect();
         if (effect.index >= 0 && (m_is_mapping_stale || effect.parameterCount != m_equalizer.parameterCount))
+        {
             ReadEffect(effect.index);
+        }
 
         if (m_eq_missing_track && (m_eq_missing_track != m_track || m_effect_track))
         {
@@ -1502,7 +1738,9 @@ public:
     {
         ReadSelectedTrack();
         if (m_effect_track != m_track || GetEffectIndex() < 0)
+        {
             ShowEffect(m_track, GetStartEffect());
+        }
     }
 
     void ReadSelectedTrack()
@@ -1510,9 +1748,13 @@ public:
         MediaTrack* selected = GetSelectedTrack2(0, 0, true);
         bool isNew = selected != m_selected_track;
         if (isNew || (m_track && !ValidatePtr2(0, m_track, "MediaTrack*")))
+        {
             m_track = selected;
+        }
         if (isNew && m_next_effect.track != selected)
+        {
             m_next_effect = {};
+        }
         m_selected_track = selected;
     }
 
@@ -1522,7 +1764,9 @@ public:
     {
         int count = TrackFX_GetCount(m_track);
         if (m_track == m_searched_track && count == m_searched_count)
+        {
             return -1;
+        }
         int index = FindEq(m_track);
         m_searched_track = index < 0 ? m_track : nullptr;
         m_searched_count = count;
@@ -1533,13 +1777,21 @@ public:
     int GetStartEffect()
     {
         if (!m_track)
+        {
             return -1;
+        }
         if (m_is_following_eq)
+        {
             return FindFirstEq();
+        }
         if (!IsFollowingFocus())
+        {
             return 0;
+        }
         if (g_focus.track == m_track)
+        {
             return FindEffect(m_track, &g_focus.guid);
+        }
         return std::max(TrackFX_GetChainVisible(m_track), 0); // negative when it shows none
     }
 
@@ -1547,18 +1799,26 @@ public:
     {
         MediaTrack* track = m_next_effect.track;
         if (!track || IsAnyFaderTouched())
+        {
             return;
+        }
         GUID guid = m_next_effect.guid;
         m_next_effect = {};
         if (IsFollowingFocus() && ValidatePtr2(0, track, "MediaTrack*"))
+        {
             ChooseEffect(track, FindEffect(track, &guid));
+        }
     }
 
     bool IsAnyFaderTouched() const
     {
         for (int i = 0; i < STRIP_COUNT; i++)
+        {
             if (IsFaderTouched(i, m_now))
+            {
                 return true;
+            }
+        }
         return false;
     }
 
@@ -1567,7 +1827,9 @@ public:
     void ChooseEffect(MediaTrack* track, int index)
     {
         if (index < 0)
+        {
             return;
+        }
         m_track = track;
         m_next_effect = {};
         ShowEffect(track, index);
@@ -1581,10 +1843,14 @@ public:
     void ShowInChain(MediaTrack* track, int index)
     {
         if (!IsFollowingFocus() || index < 0 || TrackFX_GetFloatingWindow(track, index))
+        {
             return;
+        }
         int visible = TrackFX_GetChainVisible(track); // -1 when the window is closed
         if (visible == -1 || visible == index)
+        {
             return;
+        }
         char text[VALUE_TEXT_SIZE] = "";
         snprintf(text, sizeof(text), "%d", index);
         TrackFX_SetNamedConfigParm(track, index, "chain_sel", text);
@@ -1605,11 +1871,17 @@ public:
         LoadMapping(&m_mapping, identifier);
         m_is_mapping_stale = false;
         if (m_equalizer.parameterCount > 0) // an effect that is offline keeps its page
+        {
             m_parameter_page = std::min(m_parameter_page, GetLastParameterPage());
+        }
         ShowPage();
         if (wasEq != IsEqShown())
+        {
             for (CSurf_MCULive* mcu : g_mcu_list)
+            {
                 mcu->UpdateModeLeds();
+            }
+        }
     }
 
     // Shows nothing when there is no such effect.
@@ -1617,9 +1889,13 @@ public:
     {
         const GUID* guid = track && index >= 0 ? TrackFX_GetFXGUID(track, index) : nullptr;
         if (!guid && !m_effect_track)
+        {
             return;
+        }
         if (guid && index == GetEffectIndex() && track == m_effect_track)
+        {
             return;
+        }
 
         ReleaseParameters(true);
         memset(m_parameter_moves, 0, sizeof(m_parameter_moves));
@@ -1644,7 +1920,9 @@ public:
         HWND window = m_effect_window;
         m_effect_window = nullptr;
         if (window && index >= 0 && TrackFX_GetFloatingWindow(m_effect_track, index) == window)
+        {
             TrackFX_Show(m_effect_track, index, 2);
+        }
     }
 
     // Returns false for the buttons that do the same in all modes.
@@ -1652,26 +1930,42 @@ public:
     {
         int strip = button % STRIP_COUNT;
         if (button <= 0x07)
+        {
             SetParameterPage(button);
+        }
         else if (button >= 0x10 && button <= 0x17)
+        {
             OnEffectMute(strip);
+        }
         else if (button >= 0x18 && button <= 0x27) // select, or pushing a V-Pot
+        {
             OnEffectSelect(strip);
+        }
         else if (button == 0x2e || button == 0x54)
+        {
             SetParameterPage(std::min(m_parameter_page - 1, GetLastParameterPage()));
+        }
         else if (button == 0x2f || button == 0x55)
+        {
             SetParameterPage(m_parameter_page + 1);
+        }
         else if (button == 0x30 || button == 0x31)
+        {
             SelectNextTrack(button == 0x31 ? 1 : -1);
+        }
         else
+        {
             return button <= 0x0f || button == 0x32 || button == 0x5d; // solo and flip do nothing
+        }
         return true;
     }
 
     int GetLastParameterPage() const
     {
         if (IsEqShown())
+        {
             return std::max(m_equalizer.bandCount - 1, 0);
+        }
         int last = std::max(FindShownEffect().parameterCount - 1, GetLastMappedNumber(&m_mapping));
         return std::max(last, 0) / STRIP_COUNT;
     }
@@ -1679,7 +1973,9 @@ public:
     void SetParameterPage(int page)
     {
         if (page < 0 || page > GetLastParameterPage())
+        {
             return;
+        }
         m_parameter_page = page;
         ShowPage();
     }
@@ -1687,13 +1983,17 @@ public:
     void OnEffectMute(int index)
     {
         if (m_effect_track && index < TrackFX_GetCount(m_effect_track))
+        {
             TrackFX_SetEnabled(m_effect_track, index, !TrackFX_GetEnabled(m_effect_track, index));
+        }
     }
 
     void OnEffectSelect(int index)
     {
         if (!m_effect_track || index >= TrackFX_GetCount(m_effect_track))
+        {
             return;
+        }
         ShowInChain(m_effect_track, index);
         ChooseEffect(m_effect_track, index);
     }
@@ -1702,10 +2002,16 @@ public:
     CSurf_MCULive* FindPluginUnit()
     {
         if (m_mode == MODE_PLUGIN)
+        {
             return this;
+        }
         for (CSurf_MCULive* mcu : g_mcu_list)
+        {
             if (mcu->m_mode == MODE_PLUGIN && mcu->m_is_default)
+            {
                 return mcu;
+            }
+        }
         return nullptr;
     }
 
@@ -1723,7 +2029,9 @@ public:
             mcu = FindPluginUnit();
         }
         if (mcu)
+        {
             mcu->ShowEq();
+        }
     }
 
     // Shows the first EQ of the track, and inserts one when there is none.
@@ -1733,10 +2041,14 @@ public:
         m_next_effect = {};
         ReadSelectedTrack();
         if (!m_track)
+        {
             return;
+        }
         int index = FindEq(m_track);
         if (index < 0)
+        {
             index = InsertEq(m_track, GetEqToInsert(m_cfg_flags));
+        }
         ShowInChain(m_track, index);
         ShowEffect(m_track, index);
         if (index < 0)
@@ -1752,17 +2064,25 @@ public:
         int id = m_track ? std::max(CSurf_TrackToID(m_track, true), 0) : 0;
         MediaTrack* track = id + direction > 0 ? CSurf_TrackFromID(id + direction, true) : nullptr;
         if (track)
+        {
             OnChannelSelect(track, false);
+        }
     }
 
     void OnJogWheel(int value)
     {
         if (!m_is_default)
+        {
             return;
+        }
         if (value >= 0x41)
+        {
             CSurf_OnRewFwd(0, 0x40 - value);
+        }
         else if (value > 0 && value < 0x40)
+        {
             CSurf_OnRewFwd(0, value);
+        }
     }
 
     void OnMute(MediaTrack* tr)
@@ -1775,15 +2095,23 @@ public:
 
         MediaTrack* target = GetSelectedTrack(0, 0);
         if (!target || target == tr)
+        {
             return;
+        }
         int idx = GetSendIndex(tr, target);
         bool isMuted = true;
         if (idx < 0)
+        {
             idx = CreateTrackSend(tr, target);
+        }
         else
+        {
             isMuted = GetTrackSendInfo_Value(tr, 0, idx, "B_MUTE") != 0;
+        }
         if (idx < 0)
+        {
             return;
+        }
         SetTrackSendInfo_Value(tr, 0, idx, "B_MUTE", !isMuted);
         SetSurfaceMute(tr, !isMuted);
     }
@@ -1791,7 +2119,9 @@ public:
     void OnSolo(MediaTrack* tr, bool isDoubleClick)
     {
         if (isDoubleClick)
+        {
             SoloAllTracks(0);
+        }
         CSurf_SetSurfaceSolo(tr, CSurf_OnSoloChange(tr, isDoubleClick ? 1 : -1), NULL);
     }
 
@@ -1800,7 +2130,9 @@ public:
     void OnChannelSelect(MediaTrack* tr, bool isDoubleClick)
     {
         if (!isDoubleClick)
+        {
             SetOnlyTrackSelected(tr);
+        }
         for (CSurf_MCULive* mcu : g_mcu_list) // for plug-in mode, also when it was selected already
         {
             mcu->m_track = tr;
@@ -1815,7 +2147,9 @@ public:
     void RefreshSends()
     {
         if (g_is_split || m_mode == MODE_SENDS)
+        {
             g_is_refresh_needed = true;
+        }
     }
 
     // Buttons that REAPER doesn't have a mode for yet are left to scripts.
@@ -1830,15 +2164,25 @@ public:
 
         int modemask = m_modemask;
         if (mode == MODE_TRACK && (g_mode_is_global & bit)) // also ends a split
+        {
             modemask = bit;
+        }
         else if (modemask & bit)
+        {
             modemask &= ~bit;
+        }
         else if (g_mode_is_global & bit)
+        {
             modemask = (modemask & ~g_mode_is_global) | bit;
+        }
         else
+        {
             modemask = (modemask & g_mode_is_global) | bit;
+        }
         if (!(modemask & g_mode_is_global))
+        {
             modemask |= 1 << (MODE_TRACK - 1);
+        }
 
         int splitModes = modemask & ~g_mode_is_global;
         int splitOffset = -1;
@@ -1851,7 +2195,9 @@ public:
             if (mcu->m_is_split)
             {
                 if (splitOffset < 0)
+                {
                     splitOffset = mcu->m_offset_orig;
+                }
                 mcu->m_offset -= splitOffset;
                 g_is_split = 1;
             }
@@ -1859,11 +2205,15 @@ public:
             memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due)); // for the old mode
             mcu->m_mode = GetLowestMode(mcu->m_is_split ? splitModes : modemask & g_mode_is_global);
             if (mcu->m_mode != MODE_PLUGIN)
+            {
                 mcu->m_is_following_eq = false;
+            }
             mcu->UpdateModeLeds();
         }
         for (CSurf_MCULive* mcu : g_mcu_list)
+        {
             mcu->ShowPage();
+        }
 
         CSurf_ResetAllCachedVolPanStates();
         g_is_refresh_needed = true;
@@ -1872,7 +2222,9 @@ public:
     void UpdateModeLeds()
     {
         if (!m_midiout || !m_is_default)
+        {
             return;
+        }
         int isTrack = m_modemask & 1 << (MODE_TRACK - 1) ? 1 : 0;
         int isSends = m_modemask & 1 << (MODE_SENDS - 1) ? 1 : 0;
         int isPlugin = m_modemask & 1 << (MODE_PLUGIN - 1) ? 1 : 0;
@@ -1883,8 +2235,12 @@ public:
         SendButton(0x5c, isPlugin);
         int isEq = 0;
         for (const CSurf_MCULive* mcu : g_mcu_list)
+        {
             if (mcu->IsEqShown())
+            {
                 isEq = 1;
+            }
+        }
         SendButton(0x2c, isEq);
         SendButton(0x5f, isEq);
         SendButton(0x32, IsFlipped() ? 1 : 0);
@@ -1902,9 +2258,13 @@ public:
     static void SetBit(int* states, int bit, bool isSet)
     {
         if (isSet)
+        {
             *states |= 1 << bit;
+        }
         else
+        {
             *states &= ~(1 << bit);
+        }
     }
 
     void OnTouch(int fader, bool isTouched)
@@ -1913,17 +2273,25 @@ public:
         m_fader_has_sensor[fader] = true;
         m_is_picked_up[fader] = false;
         if (fader == MASTER_FADER && isTouched)
+        {
             m_master_change_time = 0;
+        }
         if (isTouched)
+        {
             m_fader_lasttouch[fader] = m_now;
+        }
         else
+        {
             g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
+        }
     }
 
     void AddAction(int command, int button)
     {
         if (m_action_count < ACTION_MAX)
+        {
             m_actions[m_action_count++] = {command, button, m_mackie_modifiers};
+        }
     }
 
     // REAPER deletes the surface at once when an action quits it, resets the control
@@ -1939,11 +2307,17 @@ public:
                 {(unsigned char)(0xbf - action.modifiers), (unsigned char)action.button}
             };
             if (action.command)
+            {
                 Main_OnCommand(action.command, 0);
+            }
             else
+            {
                 kbd_OnMidiEvent(&event, -1);
+            }
             if (std::find(g_mcu_list.begin(), g_mcu_list.end(), this) == g_mcu_list.end())
+            {
                 return; // deleted, so nothing may use it anymore
+            }
         }
         m_action_count = 0;
     }
@@ -1951,30 +2325,48 @@ public:
     void OnButton(int button, int velocity)
     {
         if (m_button_remap[button])
+        {
             button = m_button_remap[button];
+        }
         m_button_states[button] = velocity;
         bool isPressed = velocity >= 0x40;
 
         // Held controls need every press and release, whatever else they do.
         if (button >= 0x46 && button <= 0x49)
+        {
             SetBit(&m_mackie_modifiers, button - 0x46, isPressed);
+        }
         if (button >= 0x68 && button <= 0x70)
+        {
             OnTouch(button - 0x68, isPressed);
+        }
         if (button >= 0x60 && button <= 0x63 && !isPressed)
+        {
             SetBit(&m_mackie_arrow_states, button - 0x60, false);
+        }
 
         if (!isPressed && m_press_only_buttons[button])
+        {
             return;
+        }
 
         if (button < 0x68 || button > 0x70)
+        {
             g_motors_follow_until = m_now + MOTOR_FOLLOW_SECONDS;
+        }
 
         if (m_button_map[button])
+        {
             AddAction(m_button_map[button], button);
+        }
         else if (m_buttons_passthrough[button])
+        {
             AddAction(0, button);
+        }
         else if (m_is_default)
+        {
             OnDefaultButton(button, isPressed);
+        }
     }
 
     void OnDefaultButton(int button, bool isPressed)
@@ -1988,57 +2380,95 @@ public:
         }
 
         if (m_mode == MODE_PLUGIN && OnPluginButton(button))
+        {
             return;
+        }
 
         if (button <= 0x07)
+        {
             OnPage(button);
+        }
         else if (button <= 0x1f)
         {
             MediaTrack* tr = GetTrackFromID(button % STRIP_COUNT + GetBankOffset());
             if (!tr)
+            {
                 return;
+            }
             if (button <= 0x0f)
+            {
                 OnSolo(tr, isDoubleClick);
+            }
             else if (button <= 0x17)
+            {
                 OnMute(tr);
+            }
             else
+            {
                 OnChannelSelect(tr, isDoubleClick);
+            }
         }
         else if (button == 0x28 || button == 0x29 || button == 0x2b)
+        {
             OnModeSet(button - 0x28 + MODE_TRACK);
+        }
         else if (button == 0x5b) // rewind
+        {
             OnModeSet(MODE_SENDS);
+        }
         else if (button == 0x5c) // forward
+        {
             OnModeSet(MODE_PLUGIN);
+        }
         else if (button == 0x2c || button == 0x5f) // eq and record
+        {
             OnEqButton();
+        }
         else if ((button >= 0x2e && button <= 0x31) || button == 0x54 || button == 0x55) // marker and nudge are for
                                                                                          // units without banks
+        {
             OnBankChannel(button & 1);
+        }
         else if (button == 0x32 || button == 0x5d) // flip and stop
+        {
             OnFlip();
+        }
         else if (button >= 0x60 && button <= 0x63)
+        {
             SetBit(&m_mackie_arrow_states, button - 0x60, isPressed);
+        }
     }
 
     void OnMIDIEvent(MIDI_event_t* evt)
     {
         if (m_is_default && m_mode == MODE_PLUGIN)
+        {
             FollowReaper(); // something may have changed since the last event
+        }
         int status = evt->midi_message[0];
         int data1 = evt->midi_message[1] & 0x7f;
         int data2 = evt->midi_message[2] & 0x7f;
 
         if (status == 0xf0)
+        {
             OnMCUReset(evt);
+        }
         else if ((status & 0xf0) == 0xe0)
+        {
             OnFaderMove(status & 0xf, data1 | data2 << 7);
+        }
         else if ((status & 0xf0) == 0xb0 && data1 >= 0x10 && data1 < 0x18)
+        {
             OnRotaryEncoder(data1 - 0x10, data2);
+        }
         else if ((status & 0xf0) == 0xb0 && data1 == 0x3c)
+        {
             OnJogWheel(data2);
+        }
         else if ((status & 0xf0) == 0x90)
+        {
             OnButton(data1, data2);
+        }
     }
 
     static bool CompareMCULiveOffset(const CSurf_MCULive* a, const CSurf_MCULive* b)
@@ -2067,7 +2497,9 @@ public:
         m_midi_out_dev = outdev;
 
         for (int i = 0; i < STRIP_COUNT; i++)
+        {
             m_meter_db[i] = -2 * VU_BOTTOM;
+        }
         memset(m_strip_lights, 0xff, sizeof(m_strip_lights));
         memset(&m_mapping, 0xff, sizeof(m_mapping));
         for (int i = 0; i < BUTTON_COUNT; i++)
@@ -2093,9 +2525,13 @@ public:
         if (errStats)
         {
             if (m_midi_in_dev >= 0 && !m_midiin)
+            {
                 *errStats |= 1;
+            }
             if (m_midi_out_dev >= 0 && !m_midiout)
+            {
                 *errStats |= 2;
+            }
         }
 
         g_mcu_list.push_back(this);
@@ -2105,10 +2541,14 @@ public:
 
         MCUReset();
         for (CSurf_MCULive* mcu : g_mcu_list)
+        {
             mcu->UpdateMasterFader();
+        }
 
         if (m_midiin)
+        {
             m_midiin->start();
+        }
     }
 
     ~CSurf_MCULive()
@@ -2125,14 +2565,18 @@ public:
         }
 
         if (m_midiout)
+        {
             m_midiout->BeginClosing();
+        }
         if (m_midiout && AreMotorsOn())
         {
             const unsigned char data[] = {0x08, 0x00}; // reset MCU to stock!
             SendSysex(data, sizeof(data));
         }
         else if (m_midiout)
+        {
             TurnOffLights(); // the reset moves the motors
+        }
         CloseNoReset();
     }
 
@@ -2173,10 +2617,14 @@ public:
     void TurnOffLights()
     {
         for (int button = 0; button < 0x68; button++)
+        {
             SendButton(button, 0);
+        }
         SendButton(0x73, 0); // rude solo light
         for (int i = 0; i < STRIP_COUNT; i++)
+        {
             Send(0xb0, 0x30 + i, 0);
+        }
         UpdateMackieDisplay(0, "", DISPLAY_SIZE);
     }
 
@@ -2184,20 +2632,28 @@ public:
     bool OpenPorts()
     {
         if (m_midi_in_dev >= 0 && !m_midiin)
+        {
             m_midiin = CreateMIDIInput(m_midi_in_dev);
+        }
         ThreadedMidiOutput::CloseLeftOpen(); // which can be this port
         if (m_midi_out_dev >= 0 && !m_midiout)
+        {
             m_midiout = ThreadedMidiOutput::Create(CreateMIDIOutput(m_midi_out_dev, false, NULL));
+        }
         return (m_midi_in_dev < 0 || m_midiin) && (m_midi_out_dev < 0 || m_midiout);
     }
 
     void CloseNoReset() override
     {
         if (m_midiin || m_midiout)
+        {
             g_ports_closed_time = time_precise();
+        }
         ThreadedMidiOutput::Close(std::move(m_midiout));
         if (m_midiin)
+        {
             m_midiin->Destroy();
+        }
         m_midiin = nullptr;
     }
 
@@ -2231,14 +2687,18 @@ public:
         ValidateOutputTrack();
 
         if (m_midiin)
+        {
             ReadInput();
+        }
 
         FollowReaper();
         RememberTouch();
         UpdateMasterFader(); // after all input, as the fader can be held and let go in between
         ReleaseParameters(false);
         if (!IsFaderTouched(MASTER_FADER, m_now))
+        {
             ReleaseMasterParameter();
+        }
 
         if (m_is_default)
         {
@@ -2252,8 +2712,12 @@ public:
             {
                 m_arrow_lastrun = m_now;
                 for (int i = 0; i < 4; i++)
+                {
                     if (m_mackie_arrow_states & 1 << i)
+                    {
                         CSurf_OnArrow(i, false);
+                    }
+                }
             }
 
             if (m_repos_faders && m_now >= m_fader_lastmove + FADER_REPOS_SECONDS)
@@ -2287,11 +2751,17 @@ public:
     void RunMotors()
     {
         if (!m_midiout || !m_is_default)
+        {
             return;
+        }
         bool isFollowing = m_now < g_motors_follow_until;
         for (int i = 0; i < FADER_COUNT; i++)
+        {
             if (m_motor_due[i] && !m_fader_touchstate[i] && (isFollowing || m_now >= m_motor_due[i]))
+            {
                 SendMotor(i, m_motor_target[i]);
+            }
+        }
     }
 
     void SendMotor(int fader, int value)
@@ -2305,7 +2775,9 @@ public:
     void MoveMotor(int fader, int value)
     {
         if (!AreMotorsOn())
+        {
             return;
+        }
         int last = m_vol_lastpos[fader];
         if (last >= 0 && abs(value - last) < FADER_RESOLUTION)
         {
@@ -2318,7 +2790,9 @@ public:
             return;
         }
         if (m_motor_due[fader] && m_motor_target[fader] == value)
+        {
             return;
+        }
         m_motor_target[fader] = value;
         m_motor_due[fader] = m_now + m_motor_delay_ms / 1000.;
     }
@@ -2326,10 +2800,14 @@ public:
     void SetTrackListChange() override
     {
         if (this == g_mcu_list.front()) // REAPER tells all surfaces before it goes on
+        {
             ResolveOutputTrack();
+        }
         m_searched_track = nullptr;
         if (!m_is_default)
+        {
             return;
+        }
         m_is_value_display_stale = true;
         if (m_mode == MODE_PLUGIN)
         {
@@ -2343,12 +2821,16 @@ public:
         for (int x = 0; x < STRIP_COUNT; x++)
         {
             if (GetTrackFromID(x + GetBankOffset()))
+            {
                 continue;
+            }
 
             // clear item
             UpdateMackieDisplay(x * STRIP_TEXT_SIZE, "", STRIP_TEXT_SIZE);
             if (!m_midiout)
+            {
                 continue;
+            }
             m_pan_lastpos[x] = -1;
             MoveMotor(x, IsFlipped() ? panToInt14(0.0) : volToInt14(0.0));
             SendEncoder(x, IsFlipped() ? volToChar(0.0) : panToChar(0.0));
@@ -2362,34 +2844,50 @@ public:
     void SetSurfaceVolume(MediaTrack* trackid, double volume) override
     {
         if (!m_is_default || !m_midiout)
+        {
             return;
+        }
 
         int id = GetStripIndex(trackid);
         if (id >= 0 && id < STRIP_COUNT)
+        {
             ShowVolume(id, m_mode == MODE_SENDS ? GetSendValue(trackid, "D_VOL", 0.0) : volume);
+        }
 
         // The output track can be on a strip and on the master fader.
         if (IsOnMasterFader(trackid) && !IsFlipped())
+        {
             MoveMotor(MASTER_FADER, volToInt14(volume));
+        }
     }
 
     void ShowVolume(int strip, double volume)
     {
         if (IsFlipped())
+        {
             SendEncoder(strip, volToChar(volume));
+        }
         else
+        {
             MoveMotor(strip, volToInt14(volume));
+        }
     }
 
     void SetSurfacePan(MediaTrack* trackid, double pan) override
     {
         if (!m_is_default || !m_midiout)
+        {
             return;
+        }
         int id = GetStripIndex(trackid);
         if (id >= 0 && id < STRIP_COUNT)
+        {
             ShowPan(id, m_mode == MODE_SENDS ? GetSendValue(trackid, "D_PAN", 0.0) : pan);
+        }
         if (IsOnMasterFader(trackid))
+        {
             ShowPan(MASTER_FADER, pan);
+        }
     }
 
     void ShowPan(int id, double pan)
@@ -2397,39 +2895,57 @@ public:
         // The faders have more steps than the encoder rings.
         int value = IsFlipped() ? panToInt14(pan) : panToChar(pan);
         if (m_pan_lastpos[id] == value)
+        {
             return;
+        }
         m_pan_lastpos[id] = value;
         if (IsFlipped())
+        {
             MoveMotor(id, value);
+        }
         else if (id < STRIP_COUNT)
+        {
             SendEncoder(id, value);
+        }
     }
 
     void SetSurfaceMute(MediaTrack* trackid, bool mute) override
     {
         if (!m_is_default || !m_midiout)
+        {
             return;
+        }
         int id = GetStripIndex(trackid);
         if (id < 0 || id >= STRIP_COUNT)
+        {
             return;
+        }
         if (m_mode == MODE_SENDS)
+        {
             mute = GetSendValue(trackid, "B_MUTE", 1.0) != 0;
+        }
         SendButton(0x10 + id, mute ? 0x7f : 0);
     }
 
     void SetSurfaceSelected(MediaTrack* trackid, bool selected) override
     {
         if (!m_is_default || !m_midiout)
+        {
             return;
+        }
         int id = GetStripIndex(trackid);
         if (id >= 0 && id < STRIP_COUNT)
+        {
             SendButton(0x18 + id, selected ? 0x7f : 0);
+        }
     }
 
     void SetSurfaceSolo(MediaTrack* trackid, bool solo) override
     {
         if (!m_is_default || !m_midiout)
+        {
             return;
+        }
         int id = GetStripIndex(trackid);
         if (id == MASTER_FADER)
         {
@@ -2439,24 +2955,34 @@ public:
             SendButton(0x5a, solo ? 0x7f : 0); // solo button led
         }
         else if (id >= 0)
+        {
             SendButton(0x08 + id, solo ? 1 : 0); // blink
+        }
     }
 
     void SetTrackTitle(MediaTrack* trackid, const char* title) override
     {
         if (!g_output_track && IsOutputTrackName(title))
+        {
             ResolveOutputTrack();
+        }
 
         if (!m_is_default)
+        {
             return;
+        }
         int id = GetStripIndex(trackid);
         if (id < 0 || id >= STRIP_COUNT)
+        {
             return;
+        }
 
         // the last character separates the strips
         char text[32] = "";
         if (!CopyDisplayText(text, title, STRIP_TEXT_SIZE - 1))
+        {
             snprintf(text, sizeof(text), "  %02d", CSurf_TrackToID(trackid, true));
+        }
         UpdateMackieDisplay(id * STRIP_TEXT_SIZE, text, STRIP_TEXT_SIZE);
     }
 
@@ -2465,16 +2991,22 @@ public:
     bool GetTouchState(MediaTrack* trackid, int isPan) override
     {
         if (!m_is_default || (isPan != 0 && isPan != 1))
+        {
             return false;
+        }
 
         double now = time_precise();
         bool isOnFader = IsFlipped() == (isPan != 0);
         if (isOnFader && IsTouchedFor(CONTROL_FADER, MASTER_FADER, trackid, isPan, now) && IsOnMasterFader(trackid))
+        {
             return true;
+        }
 
         int id = GetStripIndex(trackid);
         if (m_mode == MODE_SENDS || id < 0 || id >= STRIP_COUNT)
+        {
             return false;
+        }
         return IsTouchedFor(isOnFader ? CONTROL_FADER : CONTROL_ENCODER, id, trackid, isPan, now);
     }
 
@@ -2484,7 +3016,9 @@ public:
     {
         bool isTouched = control == CONTROL_FADER ? IsFaderTouched(strip, now) : IsEncoderTouched(strip, now);
         if (!isTouched || (control == CONTROL_FADER && HasTouchState(strip)))
+        {
             return isTouched;
+        }
         return m_moved_tracks[control][strip] == track
             && m_moved_types[control][strip] == (isPan ? TARGET_PAN : TARGET_VOLUME);
     }
@@ -2515,7 +3049,9 @@ public:
         {
             ValidateOutputTrack(); // REAPER can ask before the next Run()
             if (!m_is_picked_up[fader] || !IsInControl(fader, m_known_pos[fader], m_known_pos[fader]))
+            {
                 return false;
+            }
         }
         return IsFaderHeld(fader, now);
     }
@@ -2525,7 +3061,9 @@ public:
     bool IsFaderHeld(int fader, double now) const
     {
         if (HasTouchState(fader))
+        {
             return m_fader_touchstate[fader];
+        }
         return m_fader_lasttouch[fader] != 0 && now - m_fader_lasttouch[fader] < FAKE_TOUCH_SECONDS;
     }
 
@@ -2540,8 +3078,12 @@ public:
     {
         int size = STRIP_COUNT;
         for (const CSurf_MCULive* mcu : g_mcu_list)
+        {
             if (mcu->m_is_split == isSplit)
+            {
                 size = std::max(size, mcu->m_offset + STRIP_COUNT);
+            }
+        }
         return size;
     }
 
@@ -2557,8 +3099,12 @@ public:
         g_is_refresh_needed = true;
 
         for (CSurf_MCULive* mcu : g_mcu_list)
+        {
             if (mcu->m_is_split == isSplit)
+            {
                 mcu->ShowPage();
+            }
+        }
     }
 
     // The page buttons of the tracks continue from one unit to the next, so the
@@ -2567,7 +3113,9 @@ public:
     void ShowPage()
     {
         if (!m_midiout || !m_is_default)
+        {
             return;
+        }
         int offset = GetBank(m_is_split);
         int page = offset / GetBankSize(m_is_split) - m_offset;
         if (m_mode == MODE_PLUGIN)
@@ -2576,21 +3124,31 @@ public:
             offset = IsEqShown() ? page : page * STRIP_COUNT;
         }
         if (m_page >= 0)
+        {
             SendButton(m_page, 0);
+        }
         m_page = page >= 0 && page < STRIP_COUNT ? page : -1;
         if (m_page >= 0)
+        {
             SendButton(m_page, 0x7f);
+        }
         if (!m_is_mcuex)
+        {
             SendBankNumber(offset);
+        }
     }
 
     // Shows the page whatever the page buttons show now.
     void ResetPage()
     {
         if (!m_midiout || !m_is_default)
+        {
             return;
+        }
         for (int button = 0; button < STRIP_COUNT; button++)
+        {
             SendButton(button, 0);
+        }
         m_page = -1;
         ShowPage();
     }
@@ -2602,10 +3160,14 @@ public:
         if (isIncrease)
         {
             if (offset + bankSize < CSurf_NumTracks(true))
+            {
                 SetBank(m_is_split, offset + bankSize);
+            }
         }
         else if (offset > 0)
+        {
             SetBank(m_is_split, std::max(offset - bankSize, 0));
+        }
     }
 
     // !! rec buttons as page navigatores !!
@@ -2614,18 +3176,24 @@ public:
         int offset = GetBank(m_is_split);
         int newOffset = (m_offset + button) * GetBankSize(m_is_split);
         if (newOffset != offset)
+        {
             SetBank(m_is_split, newOffset);
+        }
     }
 
     void OnTrackSelection(MediaTrack* trackid) override
     {
         if (!m_is_default)
+        {
             return;
+        }
 
         int position = CSurf_TrackToID(trackid, true) - 1;
         int bankSize = GetBankSize(false);
         if (position >= 0 && (position < g_allmcus_bank_offset || position >= g_allmcus_bank_offset + bankSize))
+        {
             SetBank(false, position - position % bankSize);
+        }
         RefreshSends();
     }
 
@@ -2635,30 +3203,46 @@ public:
         {
             int* device = parm1 ? &m_midi_out_dev : &m_midi_in_dev;
             if (*device != (int)(INT_PTR)parm2)
+            {
                 return 0;
+            }
             *device = (int)(INT_PTR)parm3;
             return 1;
         }
 
         if (call == CSURF_EXT_SETFXCHANGE)
+        {
             m_searched_track = nullptr;
+        }
 
         if (m_mode != MODE_SENDS || !m_is_default || !m_midiout)
+        {
             return 0;
+        }
         if (call != CSURF_EXT_SETSENDVOLUME && call != CSURF_EXT_SETSENDPAN)
+        {
             return 0;
+        }
 
         MediaTrack* track = (MediaTrack*)parm1;
         int strip = GetStripIndex(track);
         if (strip < 0 || strip >= STRIP_COUNT)
+        {
             return 0;
+        }
         int idx = GetSendIndex(track, GetSelectedTrack(0, 0));
         if (idx < 0 || *(int*)parm2 != GetSurfaceSendIndex(track, idx))
+        {
             return 0;
+        }
         if (call == CSURF_EXT_SETSENDVOLUME)
+        {
             ShowVolume(strip, *(double*)parm3);
+        }
         else
+        {
             ShowPan(strip, *(double*)parm3);
+        }
         return 0;
     }
 
@@ -2666,7 +3250,9 @@ public:
     void DecayMeter(int strip, double now)
     {
         if (m_meter_time[strip])
+        {
             m_meter_db[strip] -= VU_BOTTOM * (now - m_meter_time[strip]) / VU_FALL_SECONDS;
+        }
         m_meter_db[strip] = std::max(m_meter_db[strip], -2.0 * VU_BOTTOM);
         m_meter_time[strip] = now;
     }
@@ -2694,12 +3280,18 @@ static void parseParms(const char* str, int parms[PARM_COUNT])
         while (x < PARM_COUNT)
         {
             while (*p == ' ')
+            {
                 p++;
+            }
             if ((*p < '0' || *p > '9') && *p != '-')
+            {
                 break;
+            }
             parms[x++] = atoi(p);
             while (*p && *p != ' ')
+            {
                 p++;
+            }
         }
     }
     parms[0] = std::max(parms[0], 0);
@@ -2711,21 +3303,31 @@ void CSurf_MCULive::RunOutput()
     EffectPlace effect = FindShownEffect();
     RunStripTexts(effect);
     if (!m_midiout)
+    {
         return;
+    }
     if (!m_is_mcuex)
+    {
         RunTimeDisplay();
+    }
     RunMasterMotor();
     if (m_mode == MODE_PLUGIN)
+    {
         RunPluginStrips(effect);
+    }
     else
+    {
         RunMeters();
+    }
 }
 
 // REAPER reports the changes of the master volume, but not all of a parameter.
 void CSurf_MCULive::RunMasterMotor()
 {
     if (HasMasterMotor() && m_master_control != MASTER_VOLUME && IsFaderStill(MASTER_FADER))
+    {
         MoveMotor(MASTER_FADER, GetMasterPos());
+    }
 }
 
 // Sends what has changed. REAPER doesn't report every change of an effect, such
@@ -2758,7 +3360,9 @@ void CSurf_MCULive::RunPluginStrips(EffectPlace effect)
         {
             int light = k * STRIP_COUNT + i;
             if (m_strip_lights[light] == lights[k])
+            {
                 continue;
+            }
             m_strip_lights[light] = lights[k];
             SendButton(0x08 + light, lights[k]);
         }
@@ -2772,7 +3376,9 @@ void CSurf_MCULive::RunStripTexts(EffectPlace effect)
 {
     bool isStale = m_is_value_display_stale;
     if (!isStale && m_now - m_value_display_lastrun < VALUE_DISPLAY_SECONDS)
+    {
         return;
+    }
     m_value_display_lastrun = m_now;
     m_is_value_display_stale = false;
 
@@ -2781,7 +3387,9 @@ void CSurf_MCULive::RunStripTexts(EffectPlace effect)
         char message[DISPLAY_ROW_SIZE] = "";
         snprintf(message, sizeof(message), "%s is not installed", GetEqKindName(GetEqToInsert(m_cfg_flags)));
         if (isStale)
+        {
             UpdateMackieDisplay(0, message, DISPLAY_SIZE);
+        }
         return;
     }
 
@@ -2795,10 +3403,14 @@ void CSurf_MCULive::RunStripTexts(EffectPlace effect)
         GetTargetName(&target, names[i]);
     }
     if (m_mode != MODE_PLUGIN)
+    {
         return;
+    }
     int sharedSize = IsEqShown() ? 0 : GetSharedWordsSize(names);
     for (int i = 0; i < STRIP_COUNT; i++)
+    {
         WriteStripText(0, i, names[i][0] ? names[i] + sharedSize : "", isStale);
+    }
 }
 
 void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool isStale)
@@ -2807,7 +3419,9 @@ void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool is
     char shown[STRIP_TEXT_SIZE] = "";
     CopyDisplayText(shown, text, STRIP_TEXT_SIZE - 1);
     if (!isStale && !strcmp(shown, m_strip_texts[row][strip]))
+    {
         return;
+    }
     memcpy(m_strip_texts[row][strip], shown, sizeof(shown));
     UpdateMackieDisplay(row * DISPLAY_ROW_SIZE + strip * STRIP_TEXT_SIZE, shown, STRIP_TEXT_SIZE);
 }
@@ -2817,9 +3431,13 @@ static void AddMinus(unsigned char display[10])
 {
     int first = 0;
     while (first < 10 && !display[first])
+    {
         first++;
+    }
     if (first > 0)
+    {
         display[first - 1] = '-';
+    }
 }
 
 // Fills the display from the right.
@@ -2827,7 +3445,9 @@ static void AlignTimeText(unsigned char display[10], const char* text)
 {
     int length = (int)strlen(text);
     for (int i = 0; i < 10 && i < length; i++)
+    {
         display[9 - i] = text[length - 1 - i];
+    }
 }
 
 void CSurf_MCULive::RunTimeDisplay()
@@ -2838,14 +3458,18 @@ void CSurf_MCULive::RunTimeDisplay()
 
     int* tmodeptr = (int*)projectconfig_var_addr(NULL, g_host_config.timeMode2);
     if (!tmodeptr || *tmodeptr < 0)
+    {
         tmodeptr = (int*)projectconfig_var_addr(NULL, g_host_config.timeMode);
+    }
     int tmode = tmodeptr ? *tmodeptr & 0xff : 0;
 
     if (tmode == 3 || tmode == 0)
     {
         double* toptr = (double*)projectconfig_var_addr(NULL, g_host_config.timeOffset);
         if (toptr)
+        {
             pp += *toptr;
+        }
     }
 
     if (tmode == 3) // seconds
@@ -2854,7 +3478,9 @@ void CSurf_MCULive::RunTimeDisplay()
         snprintf(buf, sizeof(buf), "%d %02d", (int)seconds, ((int)(seconds * 100.0)) % 100);
         AlignTimeText(bla, buf);
         if (pp < 0)
+        {
             AddMinus(bla);
+        }
     }
     else if (tmode == 4) // samples
     {
@@ -2899,17 +3525,25 @@ void CSurf_MCULive::RunTimeDisplay()
         int measure = num_measures + 1 + (measptr ? *measptr : 0);
         int nm = abs(measure);
         if (nm >= 100)
+        {
             bla[0] = '0' + (nm / 100) % 10; // bars hund
+        }
         if (nm >= 10)
+        {
             bla[1] = '0' + (nm / 10) % 10; // barstens
-        bla[2] = '0' + (nm) % 10;          // bars
+        }
+        bla[2] = '0' + (nm) % 10; // bars
         if (measure < 0)
+        {
             AddMinus(bla);
+        }
 
         int nb = (int)nbeats + 1;
         if (nb >= 10)
+        {
             bla[3] = '0' + (nb / 10) % 10; // beats tens
-        bla[4] = '0' + (nb) % 10;          // beats
+        }
+        bla[4] = '0' + (nb) % 10; // beats
 
         bla[7] = '0' + (fracbeats / 100) % 10;
         bla[8] = '0' + (fracbeats / 10) % 10;
@@ -2922,11 +3556,17 @@ void CSurf_MCULive::RunTimeDisplay()
         int fr = (int)((seconds - ipp) * 1000.0);
 
         if (ipp >= 360000)
+        {
             bla[0] = '0' + (ipp / 360000) % 10; // hours hundreds
+        }
         if (ipp >= 36000)
+        {
             bla[1] = '0' + (ipp / 36000) % 10; // hours tens
+        }
         if (ipp >= 3600)
+        {
             bla[2] = '0' + (ipp / 3600) % 10; // hours
+        }
 
         bla[3] = '0' + (ipp / 600) % 6; // min tens
         bla[4] = '0' + (ipp / 60) % 10; // min
@@ -2936,7 +3576,9 @@ void CSurf_MCULive::RunTimeDisplay()
         bla[8] = '0' + (fr / 10) % 10;
         bla[9] = '0' + (fr % 10); // frames
         if (pp < 0)
+        {
             AddMinus(bla);
+        }
     }
 
     if (m_mackie_lasttime_mode != tmode)
@@ -2948,7 +3590,9 @@ void CSurf_MCULive::RunTimeDisplay()
 
     bool force = m_now > m_time_display_refresh;
     if (force)
+    {
         m_time_display_refresh = m_now + TIME_DISPLAY_REFRESH_SECONDS;
+    }
     for (int x = 0; x < (int)sizeof(bla); x++)
     {
         int idx = (int)sizeof(bla) - x - 1;
@@ -2975,12 +3619,16 @@ void CSurf_MCULive::RunMeters()
         DecayMeter(x, m_now);
         MediaTrack* t = GetTrackFromID(x + GetBankOffset());
         if (!t)
+        {
             continue;
+        }
         // Not above the meter, as a plug-in with an error can have an infinite peak, which
         // would never fall. Such a peak can also be no number, which is not >= anything.
         double db = std::min(VAL2DB((Track_GetPeakInfo(t, 0) + Track_GetPeakInfo(t, 1)) * 0.5), 0.);
         if (!(db >= m_meter_db[x])) // the unit lets its meters fall by itself
+        {
             continue;
+        }
         m_meter_db[x] = db;
         SendMeter(x, dbToMeterLevel(db));
     }
@@ -3012,11 +3660,15 @@ static void FillDeviceList(HWND hwndDlg, int control, int count, bool (*getName)
     {
         char name[TEXT_SIZE] = "";
         if (!getName(i, name, sizeof(name)))
+        {
             continue;
+        }
         item = SendDlgItemMessage(hwndDlg, control, CB_ADDSTRING, 0, (LPARAM)name);
         SendDlgItemMessage(hwndDlg, control, CB_SETITEMDATA, item, i);
         if (i == selected)
+        {
             SendDlgItemMessage(hwndDlg, control, CB_SETCURSEL, item, 0);
+        }
     }
 }
 
@@ -3024,7 +3676,9 @@ static int GetSelectedDevice(HWND hwndDlg, int control)
 {
     int item = SendDlgItemMessage(hwndDlg, control, CB_GETCURSEL, 0, 0);
     if (item == CB_ERR)
+    {
         return -1;
+    }
     return SendDlgItemMessage(hwndDlg, control, CB_GETITEMDATA, item, 0);
 }
 
@@ -3041,17 +3695,29 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
         SetDlgItemInt(hwndDlg, IDC_EDIT1, parms[0], TRUE);
         SetDlgItemInt(hwndDlg, IDC_EDIT2, parms[5], FALSE);
         if (parms[4] & CONFIG_FLAG_FADER_TOUCH_MODE)
+        {
             CheckDlgButton(hwndDlg, IDC_CHECK1, BST_CHECKED);
+        }
         if (!(parms[4] & CONFIG_FLAG_MOTORS_OFF))
+        {
             CheckDlgButton(hwndDlg, IDC_CHECK2, BST_CHECKED);
+        }
         if (parms[4] & CONFIG_FLAG_EFFECT_WINDOW)
+        {
             CheckDlgButton(hwndDlg, IDC_CHECK3, BST_CHECKED);
+        }
         if (!(parms[4] & CONFIG_FLAG_FOLLOW_OFF))
+        {
             CheckDlgButton(hwndDlg, IDC_CHECK4, BST_CHECKED);
+        }
         if (parms[4] & CONFIG_FLAG_LAST_TOUCHED)
+        {
             CheckDlgButton(hwndDlg, IDC_CHECK5, BST_CHECKED);
+        }
         for (int kind = EQ_REAEQ; kind < EQ_KIND_COUNT; kind++)
+        {
             SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_ADDSTRING, 0, (LPARAM)GetEqKindName(kind));
+        }
         SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_SETCURSEL, GetEqToInsert(parms[4]) - EQ_REAEQ, 0);
     }
     break;
@@ -3064,18 +3730,30 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             int delay = GetDlgItemInt(hwndDlg, IDC_EDIT2, &isDelay, FALSE);
             int cflags = 0;
             if (IsDlgButtonChecked(hwndDlg, IDC_CHECK1))
+            {
                 cflags |= CONFIG_FLAG_FADER_TOUCH_MODE;
+            }
             if (!IsDlgButtonChecked(hwndDlg, IDC_CHECK2))
+            {
                 cflags |= CONFIG_FLAG_MOTORS_OFF;
+            }
             if (IsDlgButtonChecked(hwndDlg, IDC_CHECK3))
+            {
                 cflags |= CONFIG_FLAG_EFFECT_WINDOW;
+            }
             if (!IsDlgButtonChecked(hwndDlg, IDC_CHECK4))
+            {
                 cflags |= CONFIG_FLAG_FOLLOW_OFF;
+            }
             if (IsDlgButtonChecked(hwndDlg, IDC_CHECK5))
+            {
                 cflags |= CONFIG_FLAG_LAST_TOUCHED;
+            }
             int eq = SendDlgItemMessage(hwndDlg, IDC_COMBO4, CB_GETCURSEL, 0, 0);
             if (eq != CB_ERR)
+            {
                 cflags |= eq << CONFIG_EQ_SHIFT;
+            }
             snprintf(
                 (char*)lParam,
                 wParam,
@@ -3121,7 +3799,9 @@ reaper_csurf_reg_t csurf_mcuex_reg = {
 static CSurf_MCULive* GetSurface(int device)
 {
     if (device < 0 || device >= (int)g_mcu_list.size())
+    {
         return nullptr;
+    }
     return g_mcu_list[device];
 }
 
@@ -3247,9 +3927,13 @@ static int Map(int device, int button, int command_id, bool isRemap)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(button, BUTTON_COUNT))
+    {
         return -1;
+    }
     if (isRemap && !IsInRange(command_id, MIDI_DATA_COUNT))
+    {
         return -1;
+    }
     (isRemap ? mcu->m_button_remap : mcu->m_button_map)[button] = command_id;
     return button;
 }
@@ -3264,7 +3948,9 @@ static int SetButtonPressOnly(int device, int button, bool isSet)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(button, BUTTON_COUNT))
+    {
         return -1;
+    }
     mcu->m_press_only_buttons[button] = isSet;
     return button;
 }
@@ -3282,7 +3968,9 @@ static int SetButtonPassthrough(int device, int button, bool isSet)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(button, BUTTON_COUNT))
+    {
         return -1;
+    }
     mcu->m_buttons_passthrough[button] = isSet;
     return button;
 }
@@ -3297,7 +3985,9 @@ static void SetDefault(int device, bool isSet)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return;
+    }
     bool isBack = isSet && !mcu->m_is_default;
     mcu->m_is_default = isSet;
     memset(mcu->m_motor_due, 0, sizeof(mcu->m_motor_due));
@@ -3321,7 +4011,9 @@ static void SetDisplay(int device, int pos, const char* message, int pad)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (mcu && !mcu->IsOnDisplay(pos, message, pad)) // a script can write the same text on every cycle
+    {
         mcu->UpdateMackieDisplay(pos, message, pad);
+    }
 }
 
 static const char* defstring_SetOption =
@@ -3333,9 +4025,13 @@ static const char* defstring_SetOption =
 static void SetOption(int option, int value)
 {
     if (option == 1)
+    {
         g_split_point_idx = value < (int)g_mcu_list.size() ? value : -1;
+    }
     if (option == 2)
+    {
         g_mode_is_global = value & 0xff;
+    }
 }
 
 static const char* defstring_GetButtonValue =
@@ -3347,7 +4043,9 @@ static int GetButtonValue(int device, int button)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(button, BUTTON_COUNT))
+    {
         return -1;
+    }
     return mcu->m_button_states[button];
 }
 
@@ -3360,7 +4058,9 @@ static int SetButtonValue(int device, int button, int value)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
     if (!mcu || !IsInRange(button, MIDI_DATA_COUNT) || !IsInRange(value, MIDI_DATA_COUNT))
+    {
         return -1;
+    }
     return mcu->SendButton(button, value) ? value : -1;
 }
 
@@ -3377,10 +4077,14 @@ static int GetEffectName(int device, char* textOut, int textOut_sz)
     textOut[0] = 0;
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return -1;
+    }
     int effect = mcu->m_is_default ? mcu->GetEffectIndex() : -1;
     if (effect < 0)
+    {
         return 0;
+    }
     char track[TEXT_SIZE] = "";
     char name[TEXT_SIZE] = "";
     GetTrackName(mcu->m_effect_track, track, TEXT_SIZE);
@@ -3411,9 +4115,13 @@ static const char* defstring_GetFXMapping =
 static int GetFXMapping(const char* fxIdent, int control, int number)
 {
     if (!fxIdent || !fxIdent[0])
+    {
         return -1;
+    }
     if (IsEqIdentifier(fxIdent))
+    {
         return -2;
+    }
     if (strcmp(g_read_mapping.identifier, fxIdent))
     {
         LoadMapping(&g_read_mapping.mapping, fxIdent);
@@ -3435,9 +4143,13 @@ static int GetFaderName(int device, int faderIdx, char* textOut, int textOut_sz)
     textOut[0] = 0;
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(faderIdx, FADER_COUNT))
+    {
         return -1;
+    }
     if (!mcu->m_is_default || faderIdx > MASTER_FADER)
+    {
         return 0;
+    }
     char name[TEXT_SIZE] = "";
     Target target = mcu->GetTarget(CONTROL_FADER, faderIdx);
     GetTargetName(&target, name);
@@ -3460,9 +4172,13 @@ static int GetFaderText(int device, int faderIdx, char* textOut, int textOut_sz)
     textOut[0] = 0;
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(faderIdx, FADER_COUNT))
+    {
         return -1;
+    }
     if (!mcu->m_is_default || faderIdx > MASTER_FADER)
+    {
         return 0;
+    }
     ValidateOutputTrack(); // a script may have just deleted it
     char text[VALUE_TEXT_SIZE] = "";
     mcu->GetFaderText(faderIdx, text);
@@ -3482,13 +4198,21 @@ static double GetFaderValue(int device, int faderIdx, int param)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(faderIdx, FADER_COUNT))
+    {
         return -1;
+    }
     if (param == 0)
+    {
         return mcu->m_fader_pos[faderIdx];
+    }
     if (param == 1)
+    {
         return mcu->m_fader_lasttouch[faderIdx];
+    }
     if (param == 2)
+    {
         return mcu->m_fader_lastmove;
+    }
     return -1;
 }
 
@@ -3502,11 +4226,17 @@ static double GetEncoderValue(int device, int encIdx, int param)
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu || !IsInRange(encIdx, STRIP_COUNT))
+    {
         return -1;
+    }
     if (param == 0)
+    {
         return mcu->m_encoder_pos[encIdx];
+    }
     if (param == 1)
+    {
         return mcu->m_pan_lasttouch[encIdx];
+    }
     return -1;
 }
 
@@ -3532,16 +4262,22 @@ static bool SetFXMapping(const char* fxIdent, int control, int number, int param
         || !IsInRange(number, MAPPING_NUMBER_COUNT)
         || parameter < -1
         || IsEqIdentifier(fxIdent))
+    {
         return false;
+    }
     ParameterMapping mapping = {};
     LoadMapping(&mapping, fxIdent);
     if (mapping.parameters[control][number] == parameter)
+    {
         return true;
+    }
     mapping.parameters[control][number] = parameter;
     SaveMapping(&mapping, fxIdent);
     g_read_mapping.identifier[0] = 0;
     for (CSurf_MCULive* mcu : g_mcu_list)
+    {
         mcu->m_is_mapping_stale = true;
+    }
     return true;
 }
 
@@ -3556,20 +4292,32 @@ static int SetFaderValue(int device, int faderIdx, double val, int type)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
     if (!mcu || !IsInRange(faderIdx, FADER_COUNT) || !(val >= 0 && val <= 1))
+    {
         return -1;
+    }
 
     int newVal = -1;
     if (type == 0)
+    {
         newVal = (int)(val * FADER_MAX + 0.5);
+    }
     else if (type == 1)
+    {
         newVal = volToInt14(val);
+    }
     else if (type == 2)
+    {
         newVal = panToInt14((val - 0.5) * 2);
+    }
     else
+    {
         return -1;
+    }
 
     if (!mcu->SendFader(faderIdx, newVal))
+    {
         return -1;
+    }
     mcu->m_known_pos[faderIdx] = -1; // the unit may have no motors
     return newVal;
 }
@@ -3584,17 +4332,27 @@ static int SetEncoderValue(int device, int encIdx, double val, int type)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
     if (!mcu || !IsInRange(encIdx, STRIP_COUNT) || !(val >= 0 && val <= 1))
+    {
         return -1;
+    }
 
     int newVal = -1;
     if (type == 0)
+    {
         newVal = (int)(val * 127);
+    }
     else if (type == 1)
+    {
         newVal = volToChar(val);
+    }
     else if (type == 2)
+    {
         newVal = panToChar((val - 0.5) * 2);
+    }
     else
+    {
         return -1;
+    }
 
     return mcu->SendEncoder(encIdx, newVal) ? newVal : -1;
 }
@@ -3609,7 +4367,9 @@ static int SetMeterValue(int device, int meterIdx, double val, int type)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
     if (!mcu || !IsInRange(meterIdx, STRIP_COUNT) || !(val >= 0 && val <= 1))
+    {
         return -1;
+    }
 
     int level = (int)(val * VU_MAX_LEVEL + 0.5);
     if (type == 1)
@@ -3632,12 +4392,16 @@ static int Reset(int device)
     {
         g_is_refresh_needed = true;
         for (CSurf_MCULive* mcu : g_mcu_list)
+        {
             mcu->MCUReset();
+        }
         return (int)g_mcu_list.size();
     }
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return -1;
+    }
     mcu->MCUReset();
     g_is_refresh_needed = true; // brings the track names back
     return device;
@@ -3652,12 +4416,18 @@ static const char* defstring_GetDevice =
 static int GetDevice(int device, int type)
 {
     if (type != 0 && type != 1)
+    {
         return -1;
+    }
     if (device < 0)
+    {
         return (int)g_mcu_list.size();
+    }
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return -1;
+    }
     return type == 0 ? mcu->m_midi_in_dev : mcu->m_midi_out_dev;
 }
 
@@ -3673,7 +4443,9 @@ static int GetDisplay(int device, char* textOut, int textOut_sz)
     textOut[0] = 0;
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return -1;
+    }
     snprintf(textOut, textOut_sz, "%.*s", DISPLAY_SIZE, mcu->m_display);
     return DISPLAY_SIZE;
 }
@@ -3697,7 +4469,9 @@ static const char* defstring_GetMIDIMessage =
 static void ReturnBytes(char* out, int outSize, const unsigned char* bytes, int size)
 {
     if (!out || outSize < 1)
+    {
         return;
+    }
     char* target = out;
     int targetSize = outSize;
     if (realloc_cmd_ptr(&target, &targetSize, size) && target)
@@ -3724,12 +4498,18 @@ static int GetMIDIMessage(
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return -1;
+    }
     MidiInbox* inbox = mcu->m_inbox.get();
     if (inbox->count == 0 || msgIdx == -1)
+    {
         return inbox->count;
+    }
     if (!IsInRange(msgIdx, inbox->count))
+    {
         return -1;
+    }
 
     const InboxMessage* message = GetFromInbox(inbox, msgIdx);
     *statusOut = message->bytes[0];
@@ -3737,9 +4517,13 @@ static int GetMIDIMessage(
     *data2Out = message->size > 2 ? message->bytes[2] : 0;
     *frame_offsetOut = message->frameOffset;
     if (message->size > 3)
+    {
         ReturnBytes(msgOutOptionalNeedBig, msgOutOptionalNeedBig_sz, message->bytes, message->size);
+    }
     else if (msgOutOptionalNeedBig && msgOutOptionalNeedBig_sz > 0)
+    {
         msgOutOptionalNeedBig[0] = 0;
+    }
     RemoveFromInbox(inbox, msgIdx);
     return inbox->count;
 }
@@ -3763,7 +4547,9 @@ static int GetMode(int device, bool* isFlipOut, int* eqBandOut)
     *isFlipOut = isDefault && mcu->IsFlipped();
     *eqBandOut = isDefault ? mcu->GetEqBand() : 0;
     if (!mcu)
+    {
         return -1;
+    }
     return isDefault ? mcu->m_mode : 0;
 }
 
@@ -3780,9 +4566,13 @@ SendMIDIMessage(int device, int status, int data1, int data2, const char* msgInO
 {
     CSurf_MCULive* mcu = GetSurface(device);
     if (!mcu)
+    {
         return -1;
+    }
     if (!mcu->m_midiout)
+    {
         return 0;
+    }
 
     unsigned char bytes[3] = {(unsigned char)status, (unsigned char)data1, (unsigned char)data2};
     const unsigned char* message = bytes;
@@ -3795,11 +4585,17 @@ SendMIDIMessage(int device, int status, int data1, int data2, const char* msgInO
     }
     size = GetMidiMessageSize(message, size);
     if (size < 1 || size > MIDI_MESSAGE_MAX_SIZE)
+    {
         return -1;
+    }
     if ((message[0] & 0xf0) == 0xe0)
+    {
         mcu->m_known_pos[message[0] & 0x0f] = -1; // as in SetFaderValue
+    }
     if (message[0] == 0xf0)
+    {
         mcu->m_is_display_known = false;
+    }
     return mcu->m_midiout->SendBytes(message, size) ? size : 0;
 }
 

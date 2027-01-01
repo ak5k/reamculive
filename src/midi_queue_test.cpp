@@ -60,7 +60,9 @@ TEST(MidiQueue, AFullQueueOfTextsIsSentInAFewSeconds)
     unsigned char text[15] = {0xf0, 0x00, 0x00, 0x66, 0x14, 0x12}; // of one strip
     int count = 0;
     while (PushMidi(queue.get(), text, sizeof(text)))
+    {
         count++;
+    }
     EXPECT_LE(count * 0.005, 3.);
 }
 
@@ -88,7 +90,9 @@ TEST(MidiQueue, HandsMessagesToAnotherThread)
                 int size = 4 + i % 4;
                 memcpy(message, &i, sizeof(i));
                 while (!PushMidi(queue.get(), message, size))
+                {
                     std::this_thread::yield();
+                }
             }
         }
     );
@@ -99,11 +103,15 @@ TEST(MidiQueue, HandsMessagesToAnotherThread)
         unsigned char message[MIDI_MESSAGE_MAX_SIZE] = {};
         int size = 0;
         while ((size = PopMidi(queue.get(), message)) == 0)
+        {
             std::this_thread::yield();
+        }
         int value = 0;
         memcpy(&value, message, sizeof(value));
         if (value != i || size != 4 + i % 4)
+        {
             mismatches++;
+        }
     }
     producer.join();
     EXPECT_EQ(0, mismatches);

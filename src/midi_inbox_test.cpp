@@ -31,7 +31,9 @@ TEST(MidiInbox, DropsTheOldestMessageWhenFull)
     std::unique_ptr<MidiInbox> inbox = MakeInbox(MIDI_INBOX_CAPACITY + 10);
     ASSERT_EQ(MIDI_INBOX_CAPACITY, inbox->count);
     for (int i = 0; i < inbox->count; i++)
+    {
         ASSERT_EQ(i + 10, GetFromInbox(inbox.get(), i)->frameOffset);
+    }
 }
 
 TEST(MidiInbox, StoresMessagesUpToTheLimitOnly)

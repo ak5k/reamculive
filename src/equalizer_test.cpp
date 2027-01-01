@@ -59,7 +59,9 @@ protected:
         EqControl eq = Control(band, control);
         char text[EQ_TEXT_SIZE] = "";
         if (HasEqControl(&eq))
+        {
             GetEqText(&eq, text);
+        }
         return text;
     }
 
@@ -68,7 +70,9 @@ protected:
     {
         std::string texts;
         for (int control = 0; control < EQ_CONTROL_COUNT; control++)
+        {
             texts += (control ? "|" : "") + Text(band, control);
+        }
         return texts;
     }
 
@@ -80,7 +84,9 @@ protected:
             EqControl eq = Control(band, i);
             char text[EQ_TEXT_SIZE] = "";
             if (HasEqControl(&eq))
+            {
                 GetEqControlName(&eq, text);
+            }
             names += (i ? "|" : "") + std::string(text);
         }
         return names;
@@ -117,11 +123,17 @@ protected:
     void StartWithBand(int index)
     {
         if (index == 0)
+        {
             Start(MakeReaEq());
+        }
         else if (index == 1)
+        {
             StartProQ4();
+        }
         else
+        {
             StartReEq2();
+        }
     }
 };
 
@@ -211,7 +223,9 @@ TEST_F(EqualizerTest, ReaEqBandsThatTheUserAddedAreShown)
     EXPECT_EQ("ParBP", Text(4, EQ_TYPE));
     const bool hasGain[] = {false, false, false, true, false};
     for (int i = 0; i < 5; i++)
+    {
         EXPECT_EQ(hasGain[i], Has(i, EQ_GAIN)) << i;
+    }
     Effect()->bandTypes[0] = 3;
     EXPECT_EQ("HiCut", Text(0, EQ_TYPE));
 }
@@ -477,9 +491,13 @@ TEST_F(EqualizerTest, BandsAreSwitchedOffAndOn)
         EXPECT_EQ(0., Position(0, EQ_ON)) << i;
         EXPECT_TRUE(Has(0, EQ_FREQUENCY)) << "is still there";
         if (i == 0)
+        {
             EXPECT_FALSE(Effect()->areBandsOn[0]);
+        }
         else
+        {
             EXPECT_EQ(i - 1., Raw(switches[i]));
+        }
         Turn(0, EQ_ON, 1);
         EXPECT_EQ("On", Text(0, EQ_ON)) << i;
         EXPECT_EQ(1., Position(0, EQ_ON)) << i;
@@ -518,11 +536,13 @@ TEST_F(EqualizerTest, ReaperNoticesChangesOfReaEqSettings)
     Start(MakeReaEq());
     const int controls[] = {EQ_TYPE, EQ_ON};
     for (int control : controls)
+    {
         for (int band = 0; band < 6; band++)
         {
             Turn(band, control, control == EQ_ON && band < 5 ? -1 : 1);
             EXPECT_FALSE(Effect()->hasHiddenChange) << "there is an undo step";
         }
+    }
     EXPECT_EQ(6u, Effect()->bandTypes.size());
 
     int setCount = Effect()->setCount;
@@ -533,7 +553,9 @@ TEST_F(EqualizerTest, ReaperNoticesChangesOfReaEqSettings)
     Turn(0, EQ_TYPE, -1); // is the first type
     EXPECT_EQ(setCount, Effect()->setCount) << "no undo step without a change";
     for (const FakeParameter& parameter : Effect()->parameters)
+    {
         EXPECT_FALSE(parameter.isHeld) << parameter.name;
+    }
     EXPECT_EQ(1., Raw("Global Gain"));
 }
 
@@ -585,7 +607,9 @@ TEST_F(EqualizerTest, InsertedEqsHaveTheSameEightBands)
         }
         EXPECT_EQ("Unused", Text(8, EQ_ON));
         for (const FakeParameter& parameter : Effect()->parameters)
+        {
             EXPECT_FALSE(parameter.isHeld) << parameter.name;
+        }
         for (int i = 1; i < 7; i++)
         {
             SetGain(i, 0.75);

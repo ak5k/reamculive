@@ -103,10 +103,14 @@ TEST_F(ParameterMappingTest, IdentifiersThatAnIniFileCannotHoldAreKeptAfterARest
         "C:\\Pl\xc3\xa4gins\\[x];y\\\xc3\xa4.dll<1",
     };
     for (int i = 0; i < 9; i++)
+    {
         Map(identifiers[i], CONTROL_FADER, 0, i);
+    }
     RestartFakeReaper();
     for (int i = 0; i < 9; i++)
+    {
         EXPECT_EQ(i, Get(identifiers[i], CONTROL_FADER, 0)) << identifiers[i];
+    }
 }
 
 TEST_F(ParameterMappingTest, MalformedEntriesAreIgnored)
