@@ -30,6 +30,8 @@
 
 [More information](https://forum.cockos.com/showthread.php?t=277948)
 
+See also the [system requirements](https://github.com/ak5k/reaper-common/blob/main/docs/system-requirements.md).
+
 ## Built-in functions
 
 | Control | Function |
