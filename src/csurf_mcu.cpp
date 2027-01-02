@@ -9,7 +9,7 @@
 #include "midi_inbox.h"
 #include "midi_message.h"
 #include "parameter_mapping.h"
-#include "reascript_vararg.h"
+#include <reascript_vararg.h>
 #include "resource.h"
 #include "threaded_midi_output.h"
 

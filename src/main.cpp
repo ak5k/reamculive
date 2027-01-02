@@ -4,80 +4,20 @@
 ** License: LGPL.
 */
 
+#include <load_reaper_api.h>
+
 #include "csurf.h"
 #include "resource.h"
-
-#include <stdio.h>
-#include <string.h>
-
-// The build generates this list of the REAPER API functions that the sources use.
-#include "reaper_api_wants.h"
-#define REAPERAPI_MINIMAL
-#define REAPERAPI_IMPLEMENT
-#include <reaper_plugin_functions.h>
 
 #define LOCALIZE_IMPORT_PREFIX "csurf_"
 #include <WDL/localize/localize-import.h>
 #include <WDL/localize/localize.h>
 
-// The sources check for these before they call them.
-static bool IsOptional(const char* name)
+static void ReportMissingSetting(const char* name)
 {
-    return !strcmp(name, "GetFocusedFX2")          // for versions before REAPER 7
-        || !strcmp(name, "GetTouchedOrFocusedFX"); // since REAPER 7
-}
-
-// Globals, since REAPERAPI_LoadAPI passes only a name to its callback and returns only the number of failures.
-static void* (*getReaperFunction)(const char*) = nullptr;
-static const char* missingFunction = nullptr;
-
-static void* ImportFunction(const char* name)
-{
-    void* function = getReaperFunction(name);
-    if (!function && !missingFunction && !IsOptional(name))
-    {
-        missingFunction = name;
-    }
-    return function;
-}
-
-static void ReportLoadError(const char* problem, const char* name)
-{
-    char message[256] = "";
-    snprintf(
-        message,
-        sizeof(message),
-        "ReaMCULive is not loaded: %s \"%s\". REAPER 6.76 or later is "
-        "required.\n",
-        problem,
-        name
-    );
-    if (ShowConsoleMsg)
-    {
-        ShowConsoleMsg(message);
-    }
-    else
-    {
-        fputs(message, stderr);
-    }
-}
-
-static bool LoadApi(void* (*getFunction)(const char*))
-{
-    if (!getFunction)
-    {
-        return false;
-    }
-
-    getReaperFunction = getFunction;
-    missingFunction = nullptr;
-    REAPERAPI_LoadAPI(ImportFunction);
-    if (missingFunction)
-    {
-        ReportLoadError("missing API function", missingFunction);
-        return false;
-    }
-    return true;
+    char reason[128] = "";
+    snprintf(reason, sizeof(reason), "this version of REAPER doesn't have the setting \"%s\"", name);
+    ReportLoadFailure("ReaMCULive", reason);
 }
 
 static bool LoadProjectOffset(int* offset, const char* name, int expectedSize)
@@ -88,7 +28,7 @@ static bool LoadProjectOffset(int* offset, const char* name, int expectedSize)
     {
         return true;
     }
-    ReportLoadError("missing project setting", name);
+    ReportMissingSetting(name);
     return false;
 }
 
@@ -98,7 +38,7 @@ static bool LoadHostConfig(ReaMCULive::HostConfig* config)
     config->surfaceRate = (int*)get_config_var("csurfrate", &size);
     if (!config->surfaceRate || size != sizeof(int))
     {
-        ReportLoadError("missing setting", "csurfrate");
+        ReportMissingSetting("csurfrate");
         return false;
     }
     return LoadProjectOffset(&config->timeMode, "projtimemode", sizeof(int))
@@ -131,16 +71,20 @@ static bool CanStart(reaper_plugin_info_t* rec)
 {
     if (rec->caller_version != REAPER_PLUGIN_VERSION)
     {
-        ReportLoadError("unknown", "reaper_plugin_info_t"); // not in the console, as GetFunc can be elsewhere
+        // Not in the console, as GetFunc can be elsewhere
+        ReportLoadFailure("ReaMCULive", "it is made for another version of REAPER's plug-in interface");
         return false;
     }
-    if (!LoadApi(rec->GetFunc))
+    // The first is for versions before REAPER 7, and the other exists since then.
+    if (!LoadReaperApi("ReaMCULive", rec->GetFunc, {"GetFocusedFX2", "GetTouchedOrFocusedFX"}))
     {
         return false;
     }
     if (!IsVersionSupported(GetAppVersion()))
     {
-        ReportLoadError("unsupported version", GetAppVersion());
+        char reason[128] = "";
+        snprintf(reason, sizeof(reason), "it needs REAPER 6.76 or later, but this is %s", GetAppVersion());
+        ReportLoadFailure("ReaMCULive", reason);
         return false;
     }
     return LoadHostConfig(&ReaMCULive::g_host_config);
