@@ -3,7 +3,8 @@
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__APPLE__)
-#include <dispatch/dispatch.h>
+#include <mach/mach.h>
+#include <stdint.h>
 #else
 #include <errno.h>
 #include <semaphore.h>
@@ -36,23 +37,27 @@ void WaitWakeSignal(WakeSignal* signal)
 
 bool CreateWakeSignal(WakeSignal* signal)
 {
-    signal->handle = dispatch_semaphore_create(0);
-    return signal->handle != nullptr;
+    semaphore_t semaphore = 0;
+    bool isCreated = semaphore_create(mach_task_self(), &semaphore, SYNC_POLICY_FIFO, 0) == KERN_SUCCESS;
+    signal->handle = (void*)(uintptr_t)semaphore;
+    return isCreated;
 }
 
 void DestroyWakeSignal(WakeSignal* signal)
 {
-    dispatch_release((dispatch_semaphore_t)signal->handle);
+    semaphore_destroy(mach_task_self(), (semaphore_t)(uintptr_t)signal->handle);
 }
 
 void PostWakeSignal(WakeSignal* signal)
 {
-    dispatch_semaphore_signal((dispatch_semaphore_t)signal->handle);
+    semaphore_signal((semaphore_t)(uintptr_t)signal->handle);
 }
 
 void WaitWakeSignal(WakeSignal* signal)
 {
-    dispatch_semaphore_wait((dispatch_semaphore_t)signal->handle, DISPATCH_TIME_FOREVER);
+    while (semaphore_wait((semaphore_t)(uintptr_t)signal->handle) == KERN_ABORTED) // by a signal of the system
+    {
+    }
 }
 
 #else
