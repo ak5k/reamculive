@@ -269,14 +269,16 @@ MCULive_SetOption
 
 ## Build and test
 
-Needs CMake 3.28 or later. The presets are `windows`, `macos` and `linux`:
+Needs CMake 4.2 or later. The build system is in [reaper-common](https://github.com/ak5k/reaper-common), a submodule. The presets are `windows` (Visual Studio), `macos` (Xcode) and `linux`:
 
 ```sh
+git clone --recurse-submodules https://github.com/ak5k/reamculive
+cd reamculive
 cmake --preset linux
 cmake --build --preset linux
 ctest --preset linux -j
 ```
 
-`cmake --install build/linux` copies the plug-in to REAPER's resource folder; on Windows and macOS add `--config Debug`.
+The build installs the plug-in to your REAPER; add `-DCMAKE_INSTALL_PREFIX=<folder>` to the `cmake --preset` command to install it elsewhere. Quit REAPER before you build again on Windows.
 
 After changing `src/res.rc`, regenerate the dialogs for macOS and Linux with `perl build/linux/_deps/wdl-src/WDL/swell/swell_resgen.pl --force src/res.rc`.
