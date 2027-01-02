@@ -51,6 +51,17 @@ jobs:
             scripts/mculive_monitor.lua
           if-no-files-found: error
 
+      # The LGPL asks for a copy of it with the binaries.
+      - name: Upload the licenses
+        uses: actions/upload-artifact@v7
+        with:
+          name: licenses
+          path: |
+            LICENSE
+            LICENSE-LGPL
+            NOTICE
+          if-no-files-found: error
+
   # It uploads all artifacts of this run.
   publish:
     needs: [prepare, build, scripts]
