@@ -9,7 +9,7 @@ enum
 {
     CONTROL_FADER,
     CONTROL_ENCODER,
-    CONTROL_COUNT
+    CONTROL_COUNT,
 };
 
 // The parameters that the user has put on the faders and V-Pots of plug-in mode,

@@ -16,8 +16,8 @@
 #define REAEQ_BELLS        2 // all kinds of bells, for TrackFX_SetEQParam()
 #define NAME_SIZE          512
 #define GAIN_STEP_DB       0.5
-#define START_BAND_COUNT   8  // of an inserted EQ
-#define FACTORY_PRESET     -2 // for TrackFX_SetPresetByIndex()
+#define START_BAND_COUNT   8    // of an inserted EQ
+#define FACTORY_PRESET     (-2) // for TrackFX_SetPresetByIndex()
 
 // What a type of band has
 #define HAS_GAIN     1
@@ -35,7 +35,7 @@ enum
     SCALE_LOGARITHMIC,
     SCALE_REAEQ_FREQUENCY,
     SCALE_REAEQ_GAIN,
-    SCALE_SHOWN // only the text of the plug-in tells
+    SCALE_SHOWN, // only the text of the plug-in tells
 };
 
 struct EqScale
@@ -53,7 +53,7 @@ enum
     TYPE_LOW_SHELF,
     TYPE_BELL,
     TYPE_HIGH_SHELF,
-    TYPE_HIGH_CUT
+    TYPE_HIGH_CUT,
 };
 
 struct EqType
@@ -199,7 +199,7 @@ enum
 {
     BAND_UNUSED,
     BAND_OFF,
-    BAND_ON
+    BAND_ON,
 };
 
 static const EqModel* GetModel(const EqControl* control)
@@ -296,7 +296,7 @@ static void FindParameters(Equalizer* equalizer, MediaTrack* track, int effect)
     {
         char name[NAME_SIZE] = "";
         TrackFX_GetParamName(track, effect, i, name, sizeof(name));
-        if (strncmp(name, model->bandName, bandNameSize))
+        if (strncmp(name, model->bandName, bandNameSize) != 0)
         {
             continue;
         }
@@ -308,7 +308,7 @@ static void FindParameters(Equalizer* equalizer, MediaTrack* track, int effect)
         }
         for (int k = 0; k < EQ_PARAMETER_COUNT; k++)
         {
-            if (!model->parameterNames[k] || strcmp(rest + 1, model->parameterNames[k]))
+            if (!model->parameterNames[k] || strcmp(rest + 1, model->parameterNames[k]) != 0)
             {
                 continue;
             }
@@ -351,7 +351,7 @@ static int GetParameter(const EqControl* control, int parameter)
     {
         return control->equalizer->parameters[control->band][parameter];
     }
-    return parameter < PARAMETERS_IN_BAND ? control->band * PARAMETERS_IN_BAND + parameter : -1;
+    return parameter < PARAMETERS_IN_BAND ? (control->band * PARAMETERS_IN_BAND) + parameter : -1;
 }
 
 int GetEqParameter(const EqControl* control)
@@ -389,7 +389,7 @@ static void SetPart(const EqControl* control, int parameter, double part)
     double minimum = 0;
     double maximum = 1;
     GetRaw(control, index, &minimum, &maximum);
-    TrackFX_SetParam(control->track, control->effect, index, minimum + part * (maximum - minimum));
+    TrackFX_SetParam(control->track, control->effect, index, minimum + (part * (maximum - minimum)));
 }
 
 // Sets a parameter that no fader or V-Pot holds.
@@ -408,15 +408,16 @@ static double PartToUnits(const EqScale* scale, double part)
     switch (scale->type)
     {
     case SCALE_LINEAR:
-        return scale->low + part * (scale->high - scale->low);
+        return scale->low + (part * (scale->high - scale->low));
     case SCALE_LOGARITHMIC:
         return scale->low * pow(scale->high / scale->low, part);
     case SCALE_REAEQ_FREQUENCY:
-        return scale->low + (pow(401., part) - 1.) / 400. * (scale->high - scale->low);
+        return scale->low + ((pow(401., part) - 1.) / 400. * (scale->high - scale->low));
     case SCALE_REAEQ_GAIN:
         return VAL2DB(part * 4.);
+    default:
+        return 0;
     }
-    return 0;
 }
 
 static double UnitsToPart(const EqScale* scale, double units)
@@ -428,11 +429,12 @@ static double UnitsToPart(const EqScale* scale, double units)
     case SCALE_LOGARITHMIC:
         return log(units / scale->low) / log(scale->high / scale->low);
     case SCALE_REAEQ_FREQUENCY:
-        return log((units - scale->low) / (scale->high - scale->low) * 400. + 1.) / log(401.);
+        return log(((units - scale->low) / (scale->high - scale->low) * 400.) + 1.) / log(401.);
     case SCALE_REAEQ_GAIN:
         return DB2VAL(units) / 4.;
+    default:
+        return 0;
     }
-    return 0;
 }
 
 static double GetUnits(const EqControl* control, int parameter)
@@ -451,7 +453,7 @@ static int GetReaEqSetting(const EqControl* control, const char* name)
     char value[32] = "";
     snprintf(key, sizeof(key), "%s%d", name, control->band);
     TrackFX_GetNamedConfigParm(control->track, control->effect, key, value, sizeof(value));
-    return atoi(value);
+    return (int)strtol(value, nullptr, 10);
 }
 
 // REAPER returns false for these, but changes them.
@@ -492,8 +494,9 @@ static int GetBandState(const EqControl* control)
             return BAND_UNUSED;
         }
         return GetPart(control, EQ_ON) < 0.5 ? BAND_OFF : BAND_ON;
+    default:
+        return (int)lround(GetPart(control, EQ_ON) * BAND_ON); // ReEQ2 has the same three states
     }
-    return (int)(GetPart(control, EQ_ON) * BAND_ON + 0.5); // ReEQ2 has the same three states
 }
 
 static void SetBandState(const EqControl* control, int state)
@@ -521,7 +524,7 @@ static int GetType(const EqControl* control)
     const EqModel* model = GetModel(control);
     int count = GetTypeCount(model);
     int code = control->equalizer->kind == EQ_REAEQ ? GetReaEqSetting(control, "BANDTYPE")
-                                                    : (int)(GetPart(control, EQ_TYPE) * (count - 1) + 0.5);
+                                                    : (int)lround(GetPart(control, EQ_TYPE) * (count - 1));
     for (int i = 0; i < count; i++)
     {
         if (model->types[i].code == code)
@@ -535,6 +538,7 @@ static int GetType(const EqControl* control)
 static void SetType(const EqControl* control, int type)
 {
     const EqModel* model = GetModel(control);
+    // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): every model has types
     int code = model->types[type].code;
     if (control->equalizer->kind == EQ_REAEQ)
     {
@@ -579,8 +583,9 @@ bool HasEqControl(const EqControl* control)
     case EQ_DYNAMIC_RANGE:
     case EQ_THRESHOLD:
         return flags & HAS_DYNAMICS;
+    default:
+        return true;
     }
-    return true;
 }
 
 // The range that is in effect: 0 dB while the dynamics are off
@@ -601,7 +606,7 @@ double GetEqPosition(const EqControl* control)
     switch (control->id)
     {
     case EQ_GAIN:
-        position = GetUnits(control, EQ_GAIN) / (2. * EQ_GAIN_RANGE_DB) + 0.5;
+        position = (GetUnits(control, EQ_GAIN) / (2. * EQ_GAIN_RANGE_DB)) + 0.5;
         break;
     case EQ_TYPE:
         position = (double)GetType(control) / (GetTypeCount(GetModel(control)) - 1);
@@ -640,7 +645,7 @@ void GetEqControlName(const EqControl* control, char text[EQ_TEXT_SIZE])
 static void FormatDecimals(double value, int decimals, char text[EQ_TEXT_SIZE])
 {
     int scale = decimals == 1 ? 10 : 100;
-    int number = (int)floor(fabs(value) * scale + 0.5);
+    int number = (int)floor((fabs(value) * scale) + 0.5);
     snprintf(
         text,
         EQ_TEXT_SIZE,
@@ -657,7 +662,7 @@ static void FormatFrequency(double frequency, char text[EQ_TEXT_SIZE])
 {
     if (frequency < 999.5)
     {
-        snprintf(text, EQ_TEXT_SIZE, "%d", (int)(frequency + 0.5));
+        snprintf(text, EQ_TEXT_SIZE, "%d", (int)lround(frequency));
         return;
     }
     FormatDecimals(frequency / 1000., frequency < 9995. ? 2 : 1, text);
@@ -705,7 +710,7 @@ static bool ReadDecimal(const char* text, double* number)
     double value = 0;
     for (; isdigit((unsigned char)*text); text++)
     {
-        value = value * 10. + (*text - '0');
+        value = (value * 10.) + (*text - '0');
     }
     if (*text == '.' || *text == ',')
     {
@@ -735,7 +740,7 @@ static void FormatShown(const EqControl* control, char text[EQ_TEXT_SIZE])
     }
     else if (control->id == EQ_SLOPE)
     {
-        snprintf(text, EQ_TEXT_SIZE, "%d", (int)(number + 0.5));
+        snprintf(text, EQ_TEXT_SIZE, "%d", (int)lround(number));
     }
     else
     {
@@ -777,7 +782,7 @@ void GetEqText(const EqControl* control, char text[EQ_TEXT_SIZE])
         break;
     }
     case EQ_SLOPE:
-        snprintf(text, EQ_TEXT_SIZE, "%d", (int)(units + 0.5));
+        snprintf(text, EQ_TEXT_SIZE, "%d", (int)lround(units));
         break;
     case EQ_DYNAMIC_RANGE:
         FormatDecibels(PartToUnits(&model->scales[EQ_DYNAMIC_RANGE], GetRangePart(control)), text);
@@ -788,12 +793,14 @@ void GetEqText(const EqControl* control, char text[EQ_TEXT_SIZE])
         snprintf(text, EQ_TEXT_SIZE, "%s", names[GetBandState(control)]);
         break;
     }
+    default:
+        break;
     }
 }
 
 void SetEqGain(const EqControl* control, double position)
 {
-    double gain = (position * 2. - 1.) * EQ_GAIN_RANGE_DB;
+    double gain = ((position * 2.) - 1.) * EQ_GAIN_RANGE_DB;
     SetPart(control, EQ_GAIN, GetGainPart(control, gain));
 }
 
@@ -801,7 +808,7 @@ void SetEqGain(const EqControl* control, double position)
 static void TurnGain(const EqControl* control, int steps)
 {
     double gain = GetUnits(control, EQ_GAIN);
-    double turned = gain + steps * GAIN_STEP_DB;
+    double turned = gain + (steps * GAIN_STEP_DB);
     turned = std::clamp(turned, std::min(-EQ_GAIN_RANGE_DB, gain), std::max(EQ_GAIN_RANGE_DB, gain));
     SetPart(control, EQ_GAIN, GetGainPart(control, turned));
 }
@@ -889,13 +896,15 @@ void TurnEqControl(const EqControl* control, int steps)
         TurnSwitch(control, steps > 0);
         return;
     case EQ_SLOPE:
-        part = floor(part / step + 0.5) * step;
+        part = floor((part / step) + 0.5) * step;
         break;
     case EQ_DYNAMIC_RANGE:
         part = GetRangePart(control);
         break;
+    default:
+        break;
     }
-    SetPart(control, control->id, std::clamp(part + steps * step, 0., 1.));
+    SetPart(control, control->id, std::clamp(part + (steps * step), 0., 1.));
 
     // After the value, so that the old one is not heard
     if (control->id == EQ_DYNAMIC_RANGE && GetPart(control, EQ_DYNAMICS_ON) < 0.5)
@@ -967,7 +976,7 @@ int InsertEq(MediaTrack* track, int kind)
         Equalizer equalizer = {};
         DescribeEq(&equalizer, track, effect);
         int addedCount = kind == EQ_REAEQ ? START_BAND_COUNT + 1 - equalizer.bandCount : 0;
-        for (int i = 0; i < addedCount; i++)
+        for (int i = 0; i < addedCount && equalizer.kind == EQ_REAEQ; i++)
         {
             EqControl added = {track, effect, &equalizer, equalizer.bandCount - 1, EQ_ON};
             AddBand(&added);

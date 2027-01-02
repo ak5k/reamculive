@@ -6,7 +6,7 @@
 
 static void* Int(int value)
 {
-    return (void*)(intptr_t)value;
+    return (void*)(intptr_t)value; // NOLINT(performance-no-int-to-ptr): as REAPER passes it
 }
 
 static int Subtract(int left, int right)

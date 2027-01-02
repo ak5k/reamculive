@@ -110,7 +110,7 @@ protected:
     }
 
     // The first unit has a master fader, and the others are extenders.
-    void Start(std::vector<std::string> configs, int trackCount = 64)
+    void Start(const std::vector<std::string>& configs, int trackCount = 64)
     {
         ResetFakeReaper(trackCount);
         api = ImportApi();
@@ -124,7 +124,7 @@ protected:
     void ShowTracks()
     {
         TrackList_UpdateAllExternalSurfaces();
-        Run();
+        RunUnits();
         for (int i = 0; i < (int)units.size(); i++)
         {
             TakeOutput(i);
@@ -148,7 +148,7 @@ protected:
         units.push_back(ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 -1 0", nullptr));
         fakeReaper.surfaces = units;
         TrackList_UpdateAllExternalSurfaces();
-        Run();
+        RunUnits();
     }
 
     void TearDown() override
@@ -161,7 +161,7 @@ protected:
         units.clear();
     }
 
-    void Run()
+    void RunUnits()
     {
         for (IReaperControlSurface* unit : units)
         {
@@ -169,11 +169,11 @@ protected:
         }
     }
 
-    void Receive(int unit, Bytes bytes)
+    void Receive(int unit, const Bytes& bytes)
     {
         fakeReaper.pendingInput[unit].push_back(bytes);
         fakeReaper.now += 1.; // too slow for a double click
-        Run();
+        RunUnits();
     }
 
     void Button(int unit, int button, int velocity = PRESS)
@@ -195,7 +195,7 @@ protected:
 
     // Returns everything sent since the last call. A marker behind it tells when
     // the unit's thread has caught up.
-    std::vector<Bytes> TakeOutput(int unit)
+    std::vector<Bytes> TakeOutput(int unit) const
     {
         const Bytes marker = {0x90, 0x7f, 0x55};
         while (api.setButtonValue(unit, 0x7f, 0x55) == -1) // the queue is full
@@ -219,7 +219,7 @@ protected:
         return messages;
     }
 
-    InputMessage GetMessage(int device, int index)
+    InputMessage GetMessage(int device, int index) const
     {
         InputMessage message = {};
         message.result = api.getMidiMessage(
@@ -235,7 +235,7 @@ protected:
         return message;
     }
 
-    std::string GetDisplay(int device)
+    std::string GetDisplay(int device) const
     {
         char text[1024] = "";
         EXPECT_EQ(112, api.getDisplay(device, text, sizeof(text)));
@@ -243,7 +243,7 @@ protected:
         return text;
     }
 
-    std::string GetFaderText(int device, int fader)
+    std::string GetFaderText(int device, int fader) const
     {
         char text[1024] = "";
         int length = api.getFaderText(device, fader, text, sizeof(text));
@@ -251,7 +251,7 @@ protected:
         return text;
     }
 
-    std::string GetFaderName(int device, int fader)
+    std::string GetFaderName(int device, int fader) const
     {
         char text[1024] = "";
         int length = api.getFaderName(device, fader, text, sizeof(text));
@@ -259,7 +259,7 @@ protected:
         return text;
     }
 
-    std::string GetEffectName(int device)
+    std::string GetEffectName(int device) const
     {
         char text[1024] = "";
         int length = api.getEffectName(device, text, sizeof(text));
@@ -267,14 +267,14 @@ protected:
         return text;
     }
 
-    int GetMode(int device)
+    int GetMode(int device) const
     {
         bool isFlip = false;
         int band = 0;
         return api.getMode(device, &isFlip, &band);
     }
 
-    int GetEqBand(int device)
+    int GetEqBand(int device) const
     {
         bool isFlip = false;
         int band = 0;
@@ -282,7 +282,7 @@ protected:
         return band;
     }
 
-    bool IsFlipped(int device)
+    bool IsFlipped(int device) const
     {
         bool isFlip = false;
         int band = 0;
@@ -293,7 +293,7 @@ protected:
     // The seven characters of a strip, on the first or second row
     std::string GetStripText(int device, int row, int strip)
     {
-        return GetDisplay(device).substr(row * 56 + strip * 7, 7);
+        return GetDisplay(device).substr((row * 56) + (strip * 7), 7);
     }
 
     int CountMessages(int device)
@@ -621,11 +621,11 @@ TEST_F(Surface, MetersGoOnAfterABrokenPeak)
     {
         Track(0)->peak = peak; // from a plug-in with an error
         fakeReaper.now += 1.;
-        Run();
+        RunUnits();
         fakeReaper.now += 10.;
         TakeOutput(0);
         Track(0)->peak = 0.5;
-        Run();
+        RunUnits();
         int level = -1;
         for (const Bytes& message : TakeOutput(0))
         {
@@ -672,7 +672,7 @@ TEST_F(Surface, DisplayTextIsSentAgainWhenTheUnitMayShowSomethingElse)
     api.setDisplay(0, 0, "Hello", 7);
     TakeOutput(0);
     Receive(0, {0xf0, 0x00, 0x00, 0x66, 0x14, 0x01, 0x58, 0xf7}); // the unit was turned on
-    Run();
+    RunUnits();
     TakeOutput(0);
     api.setDisplay(0, 0, "Hello", 7);
     EXPECT_EQ("Hello  ", LastText(TakeOutput(0), 0));
@@ -765,7 +765,7 @@ TEST_F(Surface, ButtonsCanDeleteTheirSurface)
         fakeReaper.pendingInput[0] = {
             {0x90, 0x36, PRESS},
             {0x90, 0x10, PRESS},
-            {0x90, 0x37, PRESS}
+            {0x90, 0x37, PRESS},
         };
         fakeReaper.now += 1.;
         units[0]->Run();
@@ -786,15 +786,15 @@ TEST_F(Surface, ActionsOfOneUpdateRunInOrder)
         {0x90, 0x36, PRESS},
         {0x90, 0x37, PRESS},
         {0x90, 0x46,     0},
-        {0x90, 0x38, PRESS}
+        {0x90, 0x38, PRESS},
     };
-    Run();
-    Run();
+    RunUnits();
+    RunUnits();
     EXPECT_EQ(std::vector<int>{40340}, fakeReaper.commands);
     const std::vector<Bytes> expected = {
         {0xbe, 0x46, 0},
         {0xbe, 0x36, 0},
-        {0xbf, 0x38, 0}
+        {0xbf, 0x38, 0},
     };
     EXPECT_EQ(expected, fakeReaper.actionEvents);
 }
@@ -840,11 +840,11 @@ TEST_F(Surface, ArrowsRepeatUntilReleased)
     api.setButtonPassthrough(0, 0x60, false);
     Button(0, 0x60, PRESS);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(2, fakeReaper.arrowCount);
     Button(0, 0x60, RELEASE);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(2, fakeReaper.arrowCount);
 }
 
@@ -897,9 +897,9 @@ TEST_F(Surface, FadersSetTheVolumeAndFollowIt)
     EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
     TakeOutput(0);
     units[0]->SetSurfaceVolume(GetFakeTrack(1), pow(10., 12. / 20.));
-    Run();
+    RunUnits();
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(16383, LastFader(TakeOutput(0), 1));
 }
 
@@ -910,7 +910,7 @@ TEST_F(Surface, TouchModeIgnoresAndRestoresUntouchedFaders)
     EXPECT_EQ(1., Track(0)->volume);
     TakeOutput(0);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_NE(-1, LastFader(TakeOutput(0), 0));
 
     Button(0, 0x68, PRESS);
@@ -954,9 +954,9 @@ TEST_F(Surface, AMoveTouchesOnlyWhatItHasChanged)
     IReaperControlSurface* unit = units[0];
     fakeReaper.pendingInput[0] = {
         {0xe0, 0x00, 0x20},
-        {0xb0, 0x10, 0x01}
+        {0xb0, 0x10, 0x01},
     }; // volume and pan of track 1
-    Run();
+    RunUnits();
     EXPECT_TRUE(unit->GetTouchState(GetFakeTrack(0), 0));
     EXPECT_TRUE(unit->GetTouchState(GetFakeTrack(0), 1));
 
@@ -989,9 +989,9 @@ TEST_F(Surface, MovingASendDoesNotTouchItsTrack)
     fakeReaper.pendingInput[0] = {
         {0xe0, 0x00, 0x20},
         {0xb0, 0x10, 0x01},
-        {0xe1, 0x00, 0x20}
+        {0xe1, 0x00, 0x20},
     };
-    Run();
+    RunUnits();
     for (int isPan = 0; isPan < 2; isPan++)
     {
         EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), isPan));
@@ -1010,9 +1010,9 @@ TEST_F(Surface, AUnitOfAScriptTouchesNothing)
     Button(0, 0x70, PRESS);
     fakeReaper.pendingInput[0] = {
         {0xe0, 0x00, 0x20},
-        {0xb0, 0x10, 0x01}
+        {0xb0, 0x10, 0x01},
     };
-    Run();
+    RunUnits();
     EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), 0));
     EXPECT_FALSE(units[0]->GetTouchState(GetFakeTrack(0), 1));
     EXPECT_FALSE(units[0]->GetTouchState(GetMasterTrack(nullptr), 0));
@@ -1062,19 +1062,19 @@ TEST_F(Surface, MasterFaderLeavesTheMasterAloneWithAnOutputTrack)
     EXPECT_EQ(12287, LastFader(TakeOutput(0), 8)) << "the pan of the output track, at 3/4 of the range";
     units[0]->SetSurfacePan(master, 1.);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(-1, LastFader(TakeOutput(0), 8));
 
     units[0]->SetSurfacePan(GetFakeTrack(10), 1.);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, LastFader(TakeOutput(0), 8));
 
     Button(0, 0x01); // page 2 has the output track on strip 3 too
     TakeOutput(0);
     units[0]->SetSurfacePan(GetFakeTrack(10), 0.);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(8192, LastFader(messages, 2));
     EXPECT_EQ(8192, LastFader(messages, 8));
@@ -1092,7 +1092,8 @@ TEST_F(Surface, MasterFaderReturnsToTheMasterWhenTheOutputTrackIsDeleted)
 
 TEST_F(Surface, OneUnitLooksForTheOutputTrack)
 {
-    Start({"8 9 1 1 0", "0 9 0 0 0"}, 20); // the first one in REAPER is the last device
+    std::vector<std::string> configs = {"8 9 1 1 0", "0 9 0 0 0"}; // the first one in REAPER is the last device
+    Start(configs, 20);
     Track(10)->name = "mcu live";
     TrackList_UpdateAllExternalSurfaces();
     fakeReaper.calls = {};
@@ -1140,11 +1141,11 @@ protected:
 
     void Wait(double seconds)
     {
-        int count = (int)(seconds * 10. + 0.5);
+        int count = (int)lround(seconds * 10.);
         for (int i = 0; i < count; i++)
         {
             fakeReaper.now += 0.1;
-            Run();
+            RunUnits();
         }
     }
 
@@ -1215,7 +1216,11 @@ TEST_P(MasterFaderRows, TheOthersAreDownAndExtendersGetNothing)
     Wait(1.);
     for (int unit = 0; unit < (int)units.size(); unit++)
     {
-        int expected = row.types[unit] == 'X' ? -1 : unit == row.master ? UNITY : 0;
+        int expected = unit == row.master ? UNITY : 0;
+        if (row.types[unit] == 'X')
+        {
+            expected = -1;
+        }
         EXPECT_EQ(expected, LastFader(TakeOutput(unit), 8)) << "unit " << unit;
     }
     fakeReaper.master.volume = 0.5;
@@ -1342,7 +1347,7 @@ TEST_F(MasterFaders, AHeldFaderKeepsWhatItControls)
     Fader(0, 8, 0);
     EXPECT_NEAR(0.001, fakeReaper.master.volume, 1e-6);
     Button(0, TOUCH, RELEASE);
-    Run();
+    RunUnits();
     fakeReaper.master.volume = 1.;
     Fader(0, 8, 9000);
     EXPECT_EQ(1., fakeReaper.master.volume);
@@ -1428,19 +1433,19 @@ TEST_F(Surface, MotorsWaitUntilAValueSettles)
     StartOneUnit();
     for (int i = 0; i < 20; i++)
     {
-        units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5 + 0.02 * i);
+        units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5 + (0.02 * i));
         fakeReaper.now += 0.1;
-        Run();
+        RunUnits();
     }
     EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
 
     units[0]->SetSurfaceVolume(GetFakeTrack(0), pow(10., 12. / 20.));
-    Run();
+    RunUnits();
     fakeReaper.now += 0.39;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
     fakeReaper.now += 0.02;
-    Run();
+    RunUnits();
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(1, CountFaderMoves(messages, 0));
     EXPECT_EQ(16383, LastFader(messages, 0));
@@ -1452,8 +1457,8 @@ TEST_F(Surface, ABusyFaderDoesNotHoldUpTheOthers)
     units[0]->SetSurfaceVolume(GetFakeTrack(1), 0.001);
     for (int i = 0; i < 6; i++)
     {
-        units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5 + 0.02 * i);
-        Run();
+        units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.5 + (0.02 * i));
+        RunUnits();
         fakeReaper.now += 0.1;
     }
     std::vector<Bytes> messages = TakeOutput(0);
@@ -1465,10 +1470,10 @@ TEST_F(Surface, MotorsStayWhenAValueComesBack)
 {
     StartOneUnit();
     units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.1);
-    Run();
+    RunUnits();
     units[0]->SetSurfaceVolume(GetFakeTrack(0), 1.);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
 }
 
@@ -1482,7 +1487,7 @@ TEST_F(Surface, MovesByHandAreConfirmedAtOnce)
     EXPECT_EQ(5008, LastFader(messages, 1));
     Button(0, 0x69, RELEASE);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 1));
 }
 
@@ -1492,7 +1497,7 @@ TEST_F(Surface, MotorsDoNotPullAgainstAHand)
     Button(0, 0x68, PRESS);
     units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.001);
     fakeReaper.now += 5.;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, CountFaderMoves(TakeOutput(0), 0));
     Button(0, 0x68, RELEASE);
     EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
@@ -1559,7 +1564,7 @@ static int CountAllFaderMoves(const std::vector<Bytes>& messages)
 
 static double VolumeAt(int faderPosition)
 {
-    return pow(10., (faderPosition / 16383. * 72. - 60.) / 20.); // the fake's curve
+    return pow(10., ((faderPosition / 16383. * 72.) - 60.) / 20.); // the fake's curve
 }
 
 TEST_F(Surface, MotorSettingIsPartOfTheConfiguration)
@@ -1576,7 +1581,7 @@ TEST_F(Surface, MotorSettingIsPartOfTheConfiguration)
     {
         units[i]->SetSurfaceVolume(GetFakeTrack(8 * i), 0.001);
         fakeReaper.now += 1.;
-        Run();
+        RunUnits();
         EXPECT_EQ(hasMotors[i] ? 1 : 0, CountAllFaderMoves(TakeOutput(i))) << i;
     }
 }
@@ -1644,7 +1649,7 @@ TEST_F(Surface, ClosingDoesNotWaitForADriverThatHangs)
     units[0] = ReaMCULive::csurf_mcu_reg.create("MCULIVE", "0 9 0 0 0", &errors);
     fakeReaper.surfaces = units;
     EXPECT_EQ(0, errors);
-    Run();
+    RunUnits();
     EXPECT_FALSE(TakeOutput(0).empty());
 }
 
@@ -1719,7 +1724,7 @@ TEST_F(Surface, WithoutMotorsNothingInReaperMovesAFader)
     for (int i = 0; i < 3; i++)
     {
         fakeReaper.now += 1.;
-        Run();
+        RunUnits();
     }
 
     std::vector<Bytes> messages = TakeOutput(0);
@@ -1744,7 +1749,7 @@ TEST_F(Surface, WithoutMotorsEveryMoveIsSentBackOnce)
             {
                 Fader(unit, fader, position);
                 fakeReaper.now += 5.;
-                Run();
+                RunUnits();
                 std::vector<Bytes> messages = TakeOutput(unit);
                 EXPECT_EQ(1, CountAllFaderMoves(messages));
                 EXPECT_EQ(position, LastFader(messages, fader));
@@ -1844,7 +1849,7 @@ TEST_F(Surface, WithoutMotorsFlippedFadersReachThePan)
     Fader(0, 0, 5000);
     EXPECT_EQ(0.5, Track(0)->pan);
     Fader(0, 0, 3000);
-    EXPECT_NEAR(1. - 3000 / 8191.5, Track(0)->pan, 1e-6);
+    EXPECT_NEAR(1. - (3000 / 8191.5), Track(0)->pan, 1e-6);
     EXPECT_EQ(1., Track(0)->volume);
 
     Button(0, 0x32);
@@ -1868,7 +1873,7 @@ TEST_F(Surface, WithoutMotorsFadersReachTheSend)
     Fader(0, 0, 4000);
     EXPECT_EQ(0.25, Track(0)->sends[0].pan);
     Fader(0, 0, 7000);
-    EXPECT_NEAR(1. - 7000 / 8191.5, Track(0)->sends[0].pan, 1e-6);
+    EXPECT_NEAR(1. - (7000 / 8191.5), Track(0)->sends[0].pan, 1e-6);
     EXPECT_NEAR(1., Track(0)->volume, 1e-3);
 }
 
@@ -1891,7 +1896,7 @@ TEST_F(Surface, WithoutMotorsTouchModeStillIgnoresUntouchedFaders)
     EXPECT_EQ(1., Track(0)->volume) << "passed the value without a touch";
     fakeReaper.refreshCount = 0;
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, fakeReaper.refreshCount) << "there is no motor to bring back";
     Button(0, 0x68, PRESS);
     Fader(0, 0, 14500);
@@ -1945,7 +1950,7 @@ TEST_F(Surface, MasterFaderTouchSurvivesADeletedOutputTrack)
     MediaTrack* master = GetMasterTrack(nullptr);
     EXPECT_FALSE(units[0]->GetTouchState(master, 0)) << "away from the output track";
     fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 10);
-    EXPECT_TRUE(units[0]->GetTouchState(master, 0)) << "before the next Run()";
+    EXPECT_TRUE(units[0]->GetTouchState(master, 0)) << "before the next RunUnits()";
 }
 
 TEST_F(Surface, ScriptsMoveFadersAlsoWithoutMotors)
@@ -1982,7 +1987,7 @@ TEST_F(Surface, MotorsGoToTheValuesWhenTheyAreTurnedOnAgain)
     fakeReaper.surfaces = units;
     TrackList_UpdateAllExternalSurfaces();
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(UNITY, LastFader(messages, 0));
     EXPECT_EQ(4000, LastFader(messages, 1));
@@ -2031,7 +2036,7 @@ TEST_F(Surface, FaderTextWithAMarkLeavesRoomBetweenTheStrips)
         {    0.,  "0.0 v"},
         { -99.9, "-99.9v"},
         {-120.3, "-120 v"},
-        { -150., "-inf v"}
+        { -150., "-inf v"},
     };
 
     for (int i = 0; i < 4; i++)
@@ -2077,7 +2082,7 @@ TEST_F(Surface, WhatDidNotFitIsSentLater)
     for (int i = 0; i < 10; i++)
     {
         fakeReaper.now += 0.5;
-        Run();
+        RunUnits();
     }
 
     SetFakeWireStuck(0, false);
@@ -2085,7 +2090,7 @@ TEST_F(Surface, WhatDidNotFitIsSentLater)
     for (int i = 0; i < 2; i++)
     {
         fakeReaper.now += 0.5;
-        Run();
+        RunUnits();
     }
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(0, LastFader(messages, 0));
@@ -2097,7 +2102,7 @@ TEST_F(Surface, WhatDidNotFitIsSentLater)
     EXPECT_EQ(1, LastValue(messages, 0x90, 0x28)) << "the mode";
 
     fakeReaper.now += 0.5;
-    Run();
+    RunUnits();
     EXPECT_EQ(-1, LastFader(TakeOutput(0), 0)) << "only once";
 }
 
@@ -2150,10 +2155,10 @@ TEST_F(Surface, TimeDisplayIsRepeatedEveryTwoSeconds)
 {
     StartOneUnit();
     fakeReaper.now += 0.5;
-    Run();
+    RunUnits();
     EXPECT_EQ(-1, LastValue(TakeOutput(0), 0xb0, 0x40));
     fakeReaper.now += 2.;
-    Run();
+    RunUnits();
     EXPECT_EQ('0', LastValue(TakeOutput(0), 0xb0, 0x40));
 }
 
@@ -2189,7 +2194,7 @@ TEST_F(Surface, TimeDisplayShowsNegativeTimesWithASign)
         *(double*)projectconfig_var_addr(nullptr, ReaMCULive::g_host_config.timeOffset) = test.timeOffset;
         *(int*)projectconfig_var_addr(nullptr, ReaMCULive::g_host_config.measureOffset) = test.measureOffset;
         fakeReaper.now += 3.;
-        Run();
+        RunUnits();
         std::vector<Bytes> messages = TakeOutput(0);
         std::string text;
         for (int i = 9; i >= 0; i--)
@@ -2221,7 +2226,7 @@ TEST_F(Surface, SecondRowShowsTheValuesOnTheEncoders)
     AddSend(0, 8, 0.5); // panned 0.25 to the right
     Track(0)->pan = -0.5;
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ("50L    ", LastText(TakeOutput(0), 56));
     EXPECT_EQ("50L    C      ", GetDisplay(0).substr(56, 14));
 
@@ -2247,11 +2252,11 @@ TEST_F(Surface, SecondRowWorksWithoutAnOutputDevice)
     AddSend(0, 8, 0.5); // panned 0.25 to the right
     Track(8)->isSelected = true;
     Button(0, 0x29);
-    Run();
+    RunUnits();
     EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
     EXPECT_EQ("25R    ", GetStripText(0, 1, 0));
     Button(0, 0x32);
-    Run();
+    RunUnits();
     EXPECT_EQ("-6.0   ", GetStripText(0, 1, 0));
 }
 
@@ -2262,9 +2267,9 @@ TEST_F(Surface, SecondRowChangesTogetherWithTheTracks)
     api.setDisplay(0, 56, "Hello  Hello", 14);
     fakeReaper.pendingInput[0].push_back({0x90, 0x2f, PRESS});
     fakeReaper.now += 0.04;
-    Run();
+    RunUnits();
     fakeReaper.now += 0.04;
-    Run();
+    RunUnits();
     EXPECT_EQ("100R   ", GetStripText(0, 1, 0));
     EXPECT_EQ("       ", GetStripText(0, 1, 1)) << "no track";
 }
@@ -2275,22 +2280,22 @@ TEST_F(Surface, NamesAndValuesReturnAfterAScriptOrAReset)
     api.setDefault(0, false);
     api.setDisplay(0, 0, "Hello", 112);
     api.setDefault(0, true);
-    Run();
+    RunUnits();
     fakeReaper.now += 0.04;
-    Run();
+    RunUnits();
     EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
     EXPECT_EQ("C      ", GetStripText(0, 1, 0));
 
     api.reset(0);
-    Run();
+    RunUnits();
     fakeReaper.now += 0.04;
-    Run();
+    RunUnits();
     EXPECT_EQ("Track  ", GetStripText(0, 0, 0));
     EXPECT_EQ("C      ", GetStripText(0, 1, 0));
 
     fakeReaper.refreshCount = 0;
     api.setDefault(0, true); // as it was
-    Run();
+    RunUnits();
     EXPECT_EQ(0, fakeReaper.refreshCount);
 }
 
@@ -2298,14 +2303,14 @@ TEST_F(Surface, SecondRowSendsOnlyChangesAndNotMoreThanFiveTimesASecond)
 {
     StartOneUnit();
     fakeReaper.now += 10.;
-    Run();
+    RunUnits();
     EXPECT_EQ(0, CountValueTexts(TakeOutput(0)));
 
     for (int i = 0; i < 100; i++) // one second of pan automation on one track
     {
         Track(3)->pan = i / 100.;
         fakeReaper.now += 0.01;
-        Run();
+        RunUnits();
     }
     int count = CountValueTexts(TakeOutput(0));
     EXPECT_GE(count, 4);
@@ -2317,18 +2322,18 @@ TEST_F(Surface, TextOfAScriptStaysOnTheSecondRowUntilTheValueChanges)
     StartOneUnit();
     api.setDisplay(0, 56, "Hello", 7);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ("Hello  ", GetStripText(0, 1, 0));
     Track(0)->pan = 1.;
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ("100R   ", GetStripText(0, 1, 0));
 
     api.setDefault(0, false);
     api.setDisplay(0, 56, "Hello", 7);
     Track(0)->pan = 0.;
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ("Hello  ", GetStripText(0, 1, 0));
 }
 
@@ -2366,7 +2371,7 @@ TEST_F(Surface, VolumeTextHasOneDecimal)
         { -0.04,    "0.0"},
         { -0.06,   "-0.1"},
         {-120.3, "-120.3"},
-        { -150.,   "-inf"}
+        { -150.,   "-inf"},
     };
 
     for (int i = 0; i < 5; i++)
@@ -2412,7 +2417,7 @@ TEST_F(Surface, FaderTextSurvivesADeletedOutputTrack)
     TrackList_UpdateAllExternalSurfaces();
     EXPECT_EQ("-6.0", GetFaderText(0, 8));
     fakeReaper.tracks.erase(fakeReaper.tracks.begin() + 10);
-    EXPECT_EQ("0.0", GetFaderText(0, 8)) << "before the next Run()";
+    EXPECT_EQ("0.0", GetFaderText(0, 8)) << "before the next RunUnits()";
 }
 
 // Banks
@@ -2485,7 +2490,7 @@ TEST_F(Surface, SeveralChangesInOneRunRefreshOnce)
     {
         fakeReaper.pendingInput[0].push_back({0x90, (unsigned char)button, PRESS});
     }
-    Run();
+    RunUnits();
     EXPECT_EQ(1, fakeReaper.refreshCount);
 }
 
@@ -2615,7 +2620,7 @@ TEST_F(Surface, ControlsGoBackWhenAScriptEnablesTheDefaultsAgain)
     TakeOutput(0);
 
     api.setDefault(0, true);
-    Run();
+    RunUnits();
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(UNITY, LastFader(messages, 0));
     EXPECT_EQ(UNITY, LastFader(messages, 1)) << "moved by hand";
@@ -2739,7 +2744,7 @@ TEST_F(Surface, FlipPutsSendPansOnTheFaders)
     units[0]->Extended(CSURF_EXT_SETSENDPAN, GetFakeTrack(0), &index, &pan);
     units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     messages = TakeOutput(0);
     EXPECT_EQ(16383, LastFader(messages, 0));
     EXPECT_EQ(1, LastValue(messages, 0xb0, 0x30));
@@ -2768,12 +2773,12 @@ TEST_F(Surface, SendsWorkOnTracksWithHardwareOutputs)
     double volume = pow(10., 12. / 20.);
     units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(-1, LastFader(TakeOutput(0), 0));
     index = 2;
     units[0]->Extended(CSURF_EXT_SETSENDVOLUME, GetFakeTrack(0), &index, &volume);
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     EXPECT_EQ(16383, LastFader(TakeOutput(0), 0));
 
     Button(0, 0x32);
@@ -2900,14 +2905,19 @@ TEST_F(Surface, DevicesAreNumberedByOffset)
 // Fader position of a normalized value
 static int FaderAt(double value)
 {
-    return (int)(value * 16383. + 0.5);
+    return (int)lround(value * 16383.);
+}
+
+static HWND GetFakeWindow(int number)
+{
+    return (HWND)(uintptr_t)number; // NOLINT(performance-no-int-to-ptr): only a handle
 }
 
 class PluginMode : public Surface
 {
 protected:
     // Track 1 is selected and has effects with 20, 3 and 200 parameters.
-    void AddEffects()
+    static void AddEffects()
     {
         Track(0)->isSelected = true;
         Track(0)->effects = {MakeEffect(20), MakeEffect(3), MakeEffect(200)};
@@ -2925,7 +2935,7 @@ protected:
     void Wait(double seconds)
     {
         fakeReaper.now += seconds;
-        Run();
+        RunUnits();
     }
 
     void Encoder(int unit, int encoder, int steps)
@@ -3033,7 +3043,7 @@ TEST_F(PluginMode, LightsShowEveryModeOfOneUnit)
         {0x28, 1, 0, 0},
         {0x5b, 0, 1, 0},
         {0x2b, 0, 0, 1},
-        {0x5c, 1, 0, 0}
+        {0x5c, 1, 0, 0},
     };
 
     for (int i = 0; i < 7; i++)
@@ -3057,7 +3067,7 @@ TEST_F(PluginMode, OnlyTheLastUnitChangesMode)
         {0x2b, 4},
         {0x29, 2}, // sends and effects replace each other
         {0x5c, 4},
-        {0x5c, 1}
+        {0x5c, 1},
     };
 
     for (int i = 0; i < 4; i++)
@@ -3209,7 +3219,7 @@ TEST_F(PluginMode, ButtonsOnTheUnitMoveTheMotorsAtOnce)
     Parameter(0, 0, 8)->value = 0.75;
     Parameter(0, 1, 0)->value = 1.;
     Button(0, PLUGIN);
-    Run();
+    RunUnits();
     EXPECT_EQ(FaderAt(0.25), LastFader(TakeOutput(0), 0));
     Button(0, 0x01);
     EXPECT_EQ(FaderAt(0.75), LastFader(TakeOutput(0), 0));
@@ -3312,7 +3322,7 @@ TEST_F(PluginMode, WithoutADelayMotorsDoNotPullAgainstAHand)
     *Parameter(0, 0, 0) = MakeSwitch("Bypass");
     Fader(0, 0, FaderAt(0.3));
     fakeReaper.now += 0.04;
-    Run();
+    RunUnits();
     EXPECT_EQ(FaderAt(0.3), LastFader(TakeOutput(0), 0));
     Wait(0.3);
     EXPECT_EQ(0, LastFader(TakeOutput(0), 0));
@@ -3571,7 +3581,7 @@ TEST_F(PluginMode, FirstEffectIsShownWhenTheShownOneIsRemoved)
     Button(0, 0x05);
     std::vector<FakeEffect>& effects = Track(0)->effects;
     effects.pop_back();
-    EXPECT_EQ("", GetFaderText(0, 0)) << "before the next Run()";
+    EXPECT_EQ("", GetFaderText(0, 0)) << "before the next RunUnits()";
     Fader(0, 0, 0);
     EXPECT_EQ(0., Value(0, 0, 0));
     EXPECT_EQ(PRESS, LastValue(TakeOutput(0), 0x90, 0x00));
@@ -3606,7 +3616,7 @@ TEST_F(PluginMode, DeletedTrackIsNotUsed)
     Button(0, 0x68, PRESS);
     Fader(0, 0, 1000);
     fakeReaper.tracks.erase(fakeReaper.tracks.begin());
-    EXPECT_EQ("", GetFaderText(0, 0)) << "before the next Run()";
+    EXPECT_EQ("", GetFaderText(0, 0)) << "before the next RunUnits()";
     Encoder(0, 0, 1);
     Button(0, 0x68, RELEASE);
     Wait(1.);
@@ -3702,11 +3712,11 @@ TEST_F(PluginMode, WaitingMotorsForgetTheTracks)
     StartOneUnit();
     AddEffects();
     fakeReaper.now += 1.;
-    Run();
+    RunUnits();
     units[0]->SetSurfaceVolume(GetFakeTrack(0), 0.001); // the motor waits
     fakeReaper.pendingInput[0].push_back({0x90, PLUGIN, PRESS});
     fakeReaper.now += 0.01; // too early for the next update of the surface
-    Run();
+    RunUnits();
     EXPECT_EQ(-1, LastFader(TakeOutput(0), 0));
     Wait(0.04);
     EXPECT_EQ(8192, LastFader(TakeOutput(0), 0));
@@ -3737,10 +3747,10 @@ TEST_F(PluginMode, NoParameterStaysHeldWhenTheStripsChange)
     Button(0, 0x30);
     Fader(0, 0, 0);
     api.setDefault(0, false);
-    Run();
+    RunUnits();
     EXPECT_FALSE(Parameter(0, 0, 0)->isHeld);
     api.setDefault(0, true);
-    Run();
+    RunUnits();
 
     Fader(0, 0, 0);
     Button(0, 0x01);
@@ -3764,7 +3774,7 @@ TEST_F(PluginMode, WindowOfTheEffectOpensWithTheSetting)
     EXPECT_FALSE(effects[2].window);
     EXPECT_TRUE(Track(1)->effects[0].window);
     Button(0, PLUGIN);
-    Run();
+    RunUnits();
     EXPECT_FALSE(Track(1)->effects[0].window);
     Wait(1.);
     EXPECT_FALSE(Track(1)->effects[0].window);
@@ -3775,7 +3785,7 @@ TEST_F(PluginMode, WindowsThatTheUserOpenedStayOpen)
     Start({"0 9 0 0 144"}); // the chain window doesn't follow the unit
     AddEffects();
     std::vector<FakeEffect>& effects = Track(0)->effects;
-    effects[0].window = (HWND)(uintptr_t)100;
+    effects[0].window = GetFakeWindow(100);
     effects[1].isInOpenChain = true;
     Button(0, PLUGIN);
     Button(0, 0x19);
@@ -3786,9 +3796,9 @@ TEST_F(PluginMode, WindowsThatTheUserOpenedStayOpen)
     effects[2].window = nullptr; // the user closes it, and opens it again
     Wait(1.);
     EXPECT_FALSE(effects[2].window) << "stays closed";
-    effects[2].window = (HWND)(uintptr_t)101;
+    effects[2].window = GetFakeWindow(101);
     Button(0, PLUGIN);
-    Run();
+    RunUnits();
     EXPECT_TRUE(effects[0].window);
     EXPECT_TRUE(effects[2].window);
     EXPECT_TRUE(effects[1].isInOpenChain);
@@ -3798,10 +3808,10 @@ TEST_F(PluginMode, WithoutTheSettingNoWindowOpensOrCloses)
 {
     StartPluginMode();
     std::vector<FakeEffect>& effects = Track(0)->effects;
-    effects[0].window = (HWND)(uintptr_t)100;
+    effects[0].window = GetFakeWindow(100);
     Button(0, 0x19);
     Button(0, PLUGIN);
-    Run();
+    RunUnits();
     EXPECT_EQ(0, fakeReaper.windowCount);
     EXPECT_TRUE(effects[0].window);
 }
@@ -3821,7 +3831,7 @@ TEST_F(PluginMode, DisplayShowsTheNamesAndValues)
     Parameter(0, 0, 2)->unit = " Hz";
     Parameter(0, 0, 3)->unit = " \xc2\xb0";
     Button(0, PLUGIN);
-    Run();
+    RunUnits();
     EXPECT_EQ("Used   Enable Freque Gain   Q      Shape  Slope  Stereo ", GetDisplay(0).substr(0, 56));
     EXPECT_EQ("0.50   0.50   1000.0 0.50 ? ", GetDisplay(0).substr(56, 28));
     EXPECT_EQ("1000.0", GetFaderText(0, 2));
@@ -3855,7 +3865,7 @@ TEST_F(PluginMode, LongValuesWithAMarkAreNotMisleading)
         {  78.83,  "78.83?"},
         {1000.04,  "1000 ?"},
         {  10671,  "10671?"},
-        { 123456, "123456?"}
+        { 123456, "123456?"},
     };
 
     for (int i = 0; i < 4; i++)
@@ -3891,7 +3901,7 @@ TEST_F(PluginMode, DisabledDefaultsLeaveTheEffectAlone)
     api.setButtonValue(0, 0x18, 0);
     TakeOutput(0);
     api.setDefault(0, true);
-    Run();
+    RunUnits();
     Wait(1.);
     messages = TakeOutput(0);
     EXPECT_EQ(4, GetMode(0));
@@ -3965,7 +3975,7 @@ class MappingMode : public PluginMode
 protected:
     // Track 1 is selected and has two compressors with 20 parameters, and between them
     // a JSFX with 9. Track 2 has a third compressor.
-    void AddCompressors()
+    static void AddCompressors()
     {
         Track(0)->isSelected = true;
         Track(0)->effects = {MakeEffect(20), MakeEffect(9), MakeEffect(20)};
@@ -4051,7 +4061,7 @@ TEST_F(MappingMode, InvalidArgumentsChangeNothing)
         {COMPRESSOR,  2,  0,  1},
         {COMPRESSOR,  0, -1,  1},
         {COMPRESSOR,  0, 64,  1},
-        {COMPRESSOR,  0,  0, -2}
+        {COMPRESSOR,  0,  0, -2},
     };
 
     for (int i = 0; i < 7; i++)
@@ -4172,7 +4182,7 @@ TEST_F(MappingMode, MappingsAreThereWhenTheSurfaceIsCreatedAgain)
     EXPECT_NEAR(0.51, Value(0, 0, 12), 1e-9);
 
     api.setDefault(0, false); // a script takes over for a while
-    Run();
+    RunUnits();
     api.setDefault(0, true);
     Encoder(0, 0, 2);
     EXPECT_NEAR(0.52, Value(0, 0, 12), 1e-9);
@@ -4184,7 +4194,7 @@ TEST_F(MappingMode, ButtonsReachThePageOfTheHighestMappedNumber)
     Button(0, 0x19); // the JSFX, whose own parameters end on page 2
     api.setFxMapping(JS_COMPRESSOR, FADER, 33, 4);
     api.setFxMapping(JS_COMPRESSOR, ENCODER, 38, 3);
-    Run();
+    RunUnits();
     const int rights[] = {0x2f, 0x55};
     const int lefts[] = {0x2e, 0x54};
     for (int i = 0; i < 2; i++)
@@ -4238,7 +4248,7 @@ TEST_F(MappingMode, TheLastPageIsOfTheHighestMappingOrParameter)
         {  FADER, 24, 3},
         {ENCODER, 31, 3},
         {ENCODER, 32, 4},
-        {ENCODER, 63, 7}
+        {ENCODER, 63, 7},
     };
 
     for (int i = 0; i < 5; i++)
@@ -4282,10 +4292,10 @@ TEST_F(MappingMode, WithoutAnEffectThereIsOnlyOnePage)
 
     AddCompressors();
     api.setFxMapping(COMPRESSOR, FADER, 63, 0);
-    Run();
+    RunUnits();
     Button(0, 0x07);
     Track(0)->effects.clear();
-    Run();
+    RunUnits();
     TakeOutput(0);
     Button(0, 0x2f);
     Button(0, 0x07);
@@ -4329,7 +4339,7 @@ TEST_F(MappingMode, AnOfflineEffectKeepsThePageOfAMappedNumber)
     StartMappingMode();
     FakeEffect* effect = &Track(0)->effects[0];
     api.setFxMapping(COMPRESSOR, ENCODER, 32, 6);
-    Run();
+    RunUnits();
     effect->isOffline = true;
     Button(0, 0x2f); // has nothing to go to, also right after going offline
     Button(0, 0x04);
@@ -4398,7 +4408,7 @@ TEST_F(MappingMode, SharedWordsAreLeftOutAlsoBetweenBlankStrips)
     Parameter(0, 0, 1)->name = "Band 1 Gain";
     api.setFxMapping(COMPRESSOR, ENCODER, 33, 0);
     api.setFxMapping(COMPRESSOR, ENCODER, 35, 1);
-    Run();
+    RunUnits();
     Button(0, 0x04);
     EXPECT_EQ("Freque ", GetStripText(0, 0, 1));
     EXPECT_EQ("       ", GetStripText(0, 0, 2));
@@ -4457,7 +4467,7 @@ TEST_F(MappingMode, WithoutMotorsAMappedFaderHasToReachTheParameter)
     EXPECT_NEAR(0.6, Value(0, 0, 0), 1e-4);
     Parameter(0, 0, 12)->value = 0.8;
     api.setFxMapping(COMPRESSOR, FADER, 0, 12);
-    Run();
+    RunUnits();
     EXPECT_EQ("0.80 ^", GetFaderText(0, 0));
     Fader(0, 0, FaderAt(0.7));
     EXPECT_EQ(0.8, Value(0, 0, 12));
@@ -4538,7 +4548,7 @@ protected:
         TakeOutput(0);
     }
 
-    void AddEqs()
+    static void AddEqs()
     {
         FakeEffect compressor = MakeEffect(9);
         Track(0)->isSelected = true;
@@ -4564,12 +4574,12 @@ protected:
         return text.substr(0, text.find_last_not_of(' ') + 1);
     }
 
-    FakeEffect* ReaEq()
+    static FakeEffect* ReaEq()
     {
         return &Track(0)->effects[1];
     }
 
-    double Raw(FakeEffect* effect, const std::string& name)
+    static double Raw(FakeEffect* effect, const std::string& name)
     {
         return GetParameter(effect, name)->value;
     }
@@ -4900,7 +4910,7 @@ TEST_F(EqMode, EqsRefuseMappings)
         MakeReaEq().identifier,
         MakeProQ4().identifier,
         MakeReEq2().identifier,
-        "ReJJ/Equalizer/ReEQ2.jsfx" // installed in another folder
+        "ReJJ/Equalizer/ReEQ2.jsfx", // installed in another folder
     };
     for (const std::string& identifier : identifiers)
     {
@@ -5109,7 +5119,7 @@ class FocusMode : public PluginMode
 protected:
     // Track 1 is selected and has the effects A, B and C, track 2 has D and E, track 3
     // has none, and track 4 has a compressor and a ReaEQ.
-    void StartWithTracks(std::vector<std::string> configs = {"0 9 0 0 0"})
+    void StartWithTracks(const std::vector<std::string>& configs = {"0 9 0 0 0"})
     {
         Start(configs, 20);
         Track(0)->isSelected = true;
@@ -5170,7 +5180,7 @@ TEST_F(FocusMode, ScriptsReadTheTrackAndTheEffect)
         {"VSTi: EZdrummer 3 (Toontrack) (32 out)",           "1: EZdrummer 3"},
         {                       "Video processor",       "1: Video processor"},
         {                                 "(odd)",                 "1: (odd)"},
-        {                                      "",                      "1: "}
+        {                                      "",                      "1: "},
     };
     FakeEffect* effect = &Track(0)->effects[0];
     for (int i = 0; i < 7; i++)
@@ -5193,7 +5203,7 @@ TEST_F(FocusMode, ScriptsReadTheTrackAndTheEffect)
     EXPECT_EQ("", GetEffectName(0));
     api.setDefault(0, true);
     Track(0)->effects.clear();
-    EXPECT_EQ("", GetEffectName(0)) << "before the next Run()";
+    EXPECT_EQ("", GetEffectName(0)) << "before the next RunUnits()";
 }
 
 TEST_F(FocusMode, ClickedEffectIsShownAlsoOnAnotherTrack)
@@ -5285,7 +5295,7 @@ TEST_F(FocusMode, OtherModesAskOnceInEachUpdate)
     {
         fakeReaper.pendingInput[0].push_back({0xe0, 0x00, (unsigned char)i});
     }
-    Run();
+    RunUnits();
     EXPECT_LE(fakeReaper.calls.focusedEffect, 1);
 }
 
@@ -5422,7 +5432,7 @@ TEST_F(FocusMode, EffectsOnTheMasterTrackAreShown)
             GetTouchedOrFocusedFX = nullptr;
         }
         fakeReaper.master.effects = {MakeNamed("M")};
-        fakeReaper.master.effects[0].window = (HWND)(uintptr_t)50;
+        fakeReaper.master.effects[0].window = GetFakeWindow(50);
         Button(0, PLUGIN);
         fakeReaper.focus = {(MediaTrack*)&fakeReaper.master, fakeReaper.master.effects[0].guid, -1, 0, false, true};
         Wait(0.05);
@@ -5504,7 +5514,7 @@ TEST_F(FocusMode, OpenChainWindowFollowsTheUnit)
     EXPECT_TRUE(effects[1].isInOpenChain);
 
     ClickArrangeView();
-    effects[2].window = (HWND)(uintptr_t)100;
+    effects[2].window = GetFakeWindow(100);
     Button(0, 0x1a);
     EXPECT_EQ("1: C", GetEffectName(0));
     EXPECT_FALSE(fakeReaper.focus.isFocused) << "nor does the floating window of the effect get it";
@@ -5548,7 +5558,7 @@ TEST_F(FocusMode, WindowsThatTheUnitOpensAreNoNewFocus)
     Button(0, 0x19);
     fakeReaper.pendingInput[0] = {
         {0x90, 0x18, PRESS},
-        {0x90, 0x1a, PRESS}
+        {0x90, 0x1a, PRESS},
     }; // at once
     Wait(1.);
     EXPECT_EQ("1: C", GetEffectName(0));
@@ -5745,7 +5755,7 @@ protected:
     {
         fakeReaper.pendingInput[unit] = events;
         fakeReaper.now += 1.;
-        Run();
+        RunUnits();
     }
 
     std::string MasterName(int unit = 0)
@@ -5838,7 +5848,7 @@ enum
     END_REMOVED,
     END_TRACK_REMOVED,
     END_MODE,
-    END_COUNT
+    END_COUNT,
 };
 
 class LastTouchedEnds
@@ -5868,6 +5878,8 @@ protected:
             break;
         case END_MODE:
             Button(0, PLUGIN);
+            break;
+        default:
             break;
         }
     }
@@ -5984,12 +5996,12 @@ TEST_F(LastTouched, AMotorThatWaitsForTheVolumeGoesToTheParameter)
 {
     StartTouched("M");
     units[0]->SetSurfaceVolume(GetMasterTrack(nullptr), 0.001);
-    Run();
+    RunUnits();
     fakeReaper.now += 0.399;
-    Run();
+    RunUnits();
     TouchFakeParameter(0, 0, 2);
     fakeReaper.now += 0.002; // the motor would go to the volume now
-    Run();
+    RunUnits();
     Wait(1.);
     std::vector<Bytes> messages = TakeOutput(0);
     EXPECT_EQ(1, CountFaderMoves(messages, 8));
@@ -6056,7 +6068,7 @@ TEST_F(LastTouched, EffectsThatCanNotBeShownAreIgnored)
     const FakeTouch touches[] = {
         {track, {},  0,         0, 2}, // the first effect of an item
         {track, {}, -1, 0x1000000, 2}, // an input effect
-        {track, {}, -1, 0x2000005, 2}  // in a container
+        {track, {}, -1, 0x2000005, 2}, // in a container
     };
     for (const FakeTouch& touch : touches)
     {
@@ -6227,7 +6239,7 @@ TEST_F(LastTouched, ChangesRightBeforeTheUnitIsDeletedDoNotCount)
     };
     fakeReaper.pendingInput[0] = {
         {0xb0, 0x13,  0x01},
-        {0x90, 0x59, PRESS}
+        {0x90, 0x59, PRESS},
     };
     RunRealtime(units[0]);
     EXPECT_EQ(3, fakeReaper.touch.parameter);
@@ -6261,7 +6273,7 @@ TEST_F(LastTouched, ATouchRightBeforeAChangeOnAUnitCounts)
         for (int unit = 0; unit < (int)units.size(); unit++)
         {
             Touch(0, 0, 2);
-            TouchFakeParameter(0, 0, 4); // since the last Run()
+            TouchFakeParameter(0, 0, 4); // since the last RunUnits()
             if (unit == master)
             {
                 MoveMaster(unit, 9000);
@@ -6496,10 +6508,10 @@ TEST_F(LastTouched, WithoutASensorMovesCountOnceTheMotorHadTime)
     Fader(0, 8, 3000);
     Button(0, 0x19);
     fakeReaper.now += 1.99; // counts as held for three seconds after the move
-    Run();
+    RunUnits();
     TakeOutput(0);
     fakeReaper.now += 0.02;
-    Run();
+    RunUnits();
     EXPECT_EQ(UNITY, LastFader(TakeOutput(0), 8));
     fakeReaper.now -= 0.95; // the move comes after 50 ms, before the motor has arrived
     Fader(0, 8, 4000);
@@ -6528,7 +6540,7 @@ TEST_F(LastTouched, WithoutMotorsMovesAfterTheReleaseHaveToReachTheValue)
             0,
             {
                 {0x90, TOUCH, RELEASE},
-                {0xe8,  0x00,    0x10}
+                {0xe8,  0x00,    0x10},
         }
         );
         Fader(0, 8, 1000);
@@ -6590,7 +6602,7 @@ TEST_F(LastTouched, AFaderHeldWithinOneUpdateNeverChangesTheVolume)
         Touch(0, 0, 2);
         std::vector<Bytes> events = {
             {0x90, TOUCH, PRESS},
-            move
+            move,
         };
         if (units.size() == 1)
         {
@@ -6599,13 +6611,13 @@ TEST_F(LastTouched, AFaderHeldWithinOneUpdateNeverChangesTheVolume)
                 {0x90,   0x19, PRESS},
                 move,
                 {0x90, PLUGIN, PRESS},
-                move
+                move,
             };
         }
         else
         {
             fakeReaper.pendingInput[1] = {
-                {0x90, PLUGIN, PRESS}
+                {0x90, PLUGIN, PRESS},
             };
         }
         ReceiveAtOnce(0, events);
@@ -6651,7 +6663,7 @@ TEST_F(LastTouched, TheParameterIsReleasedWhateverEndsTheControl)
         else if (end == 1)
         {
             api.setDefault(0, false);
-            Run();
+            RunUnits();
             EXPECT_EQ("", MasterName());
         }
         else

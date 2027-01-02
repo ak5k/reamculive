@@ -18,6 +18,7 @@
 
 // The outputs whose driver hangs. Never destroyed, as that would wait for the
 // driver when REAPER quits.
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization): nothing works without memory
 static std::vector<std::unique_ptr<ThreadedMidiOutput>>* leftOpen =
     new std::vector<std::unique_ptr<ThreadedMidiOutput>>();
 

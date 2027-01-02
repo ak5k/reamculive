@@ -22,17 +22,17 @@ protected:
         DescribeEq(&equalizer, GetFakeTrack(0), 1);
     }
 
-    FakeEffect* Effect()
+    static FakeEffect* Effect()
     {
         return &fakeReaper.tracks[0]->effects[1];
     }
 
-    double Raw(const std::string& name)
+    static double Raw(const std::string& name)
     {
         return GetParameter(Effect(), name)->value;
     }
 
-    void SetRaw(const std::string& name, double value)
+    static void SetRaw(const std::string& name, double value)
     {
         GetParameter(Effect(), name)->value = value;
     }
@@ -344,7 +344,7 @@ TEST_F(EqualizerTest, ReEq2ShowsUnits)
         "Pultec",
         "APass",
         "VintLo",
-        "VintHi"
+        "VintHi",
     };
     const std::string cuts = "LoCutL LoCut HiCutL HiCut";
     const std::string withoutGain = cuts + " Notch BPass APass";
@@ -584,7 +584,7 @@ TEST_F(EqualizerTest, InsertedEqsHaveTheSameEightBands)
         "2.5k Bell On",
         "5k Bell On",
         "10k HiShlf On",
-        "16k HiCut Off"
+        "16k HiCut Off",
     };
     for (int kind = EQ_REAEQ; kind <= EQ_REEQ2; kind++)
     {

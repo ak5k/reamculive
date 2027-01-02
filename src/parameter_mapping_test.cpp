@@ -18,7 +18,7 @@ protected:
         ResetFakeReaper(0);
     }
 
-    void Map(const char* identifier, int control, int number, int parameter)
+    static void Map(const char* identifier, int control, int number, int parameter)
     {
         ParameterMapping mapping = {};
         LoadMapping(&mapping, identifier);
@@ -26,7 +26,7 @@ protected:
         SaveMapping(&mapping, identifier);
     }
 
-    int Get(const char* identifier, int control, int number)
+    static int Get(const char* identifier, int control, int number)
     {
         ParameterMapping mapping = {};
         LoadMapping(&mapping, identifier);
@@ -140,7 +140,7 @@ TEST_F(ParameterMappingTest, MalformedEntriesAreIgnored)
         "f1::5",
         ":",
         "ff1:5",
-        "\xc3\xa4"
+        "\xc3\xa4",
     };
     for (const char* entry : malformed)
     {

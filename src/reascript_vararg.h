@@ -29,7 +29,7 @@ Type ReadArgument(void* argument)
     }
     else
     {
-        return (Type)(intptr_t)argument;
+        return (Type)(intptr_t)argument; // NOLINT(performance-no-int-to-ptr): REAPER dictates it
     }
 }
 
@@ -57,6 +57,7 @@ void* CallWithArguments(Result (*function)(Types...), void** arguments, int coun
     }
     else
     {
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): REAPER dictates it
         return (void*)(intptr_t)function(ReadArgument<Types>(arguments[Indexes])...);
     }
 }

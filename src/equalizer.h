@@ -22,11 +22,12 @@ enum
     EQ_REAEQ,
     EQ_PRO_Q_4,
     EQ_REEQ2,
-    EQ_KIND_COUNT
+    EQ_KIND_COUNT,
 };
 
 // The controls of a band, in the order of the V-Pots. The parameters after them
 // are only for switching a band or its dynamics on.
+// NOLINTNEXTLINE(readability-enum-initial-value): the count is the number of those with a control
 enum
 {
     EQ_FREQUENCY,
@@ -41,7 +42,7 @@ enum
     EQ_USED = EQ_CONTROL_COUNT,
     EQ_DYNAMICS_ON,
     EQ_DYNAMICS_MANUAL,
-    EQ_PARAMETER_COUNT
+    EQ_PARAMETER_COUNT,
 };
 
 // One effect, as DescribeEq() found it. It is out of date when the effect has

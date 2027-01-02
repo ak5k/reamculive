@@ -11,6 +11,8 @@ project(
 )
 
 set(TESTS_WITHOUT_MAIN ON)
+# The code comes from Cockos, and keeps their naming.
+set(CLANG_TIDY_EXTRA_CHECKS "-readability-identifier-naming")
 include(common/cmake/reaper-plugin.cmake)
 
 if(WIN32)

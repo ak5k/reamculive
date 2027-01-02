@@ -121,6 +121,7 @@ static bool IsVersionSupported(const char* version)
 {
     int major = 0;
     int minor = 0;
+    // NOLINTNEXTLINE(bugprone-unchecked-string-to-number-conversion): an unreadable version counts as 0
     sscanf(version, "%d.%d", &major, &minor);
     return major > 6 || (major == 6 && minor >= 76);
 }
@@ -175,7 +176,10 @@ REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hI
 // SWELL's dialog macros leave the last fields of its structs out.
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #include <WDL/swell/swell-dlggen.h>
-//
+// As the generated file has them, but in parentheses for clang-tidy
+#define SWELL_DLG_FLAGS_AUTOGEN        (SWELL_DLG_WS_FLIPPED | SWELL_DLG_WS_NOAUTOSIZE)
+#define SET_IDD_SURFACEEDIT_MCU_STYLE  (SWELL_DLG_FLAGS_AUTOGEN | SWELL_DLG_WS_CHILD)
+#define SET_IDD_SURFACEEDIT_MCU1_STYLE (SWELL_DLG_FLAGS_AUTOGEN | SWELL_DLG_WS_CHILD)
 #include "res.rc_mac_dlg"
 #undef BEGIN
 #undef END

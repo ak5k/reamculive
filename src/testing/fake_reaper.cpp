@@ -96,7 +96,7 @@ struct FakeInput : midi_Input
         for (const Bytes& bytes : fakeReaper.pendingInput[device])
         {
             // Sized to the message, so that a sanitizer sees reads past its end.
-            std::vector<int> storage(2 + (std::max(bytes.size(), (size_t)4) + 3) / 4);
+            std::vector<int> storage(2 + ((std::max(bytes.size(), (size_t)4) + 3) / 4));
             MIDI_event_t* event = (MIDI_event_t*)storage.data();
             event->frame_offset = 7;
             event->size = (int)bytes.size();
@@ -146,7 +146,12 @@ struct FakeOutput : midi_Output
 static bool IsPortBusy()
 {
     fakeReaper.portTryCount++;
-    return fakeReaper.busyPortCount > 0 && fakeReaper.busyPortCount--;
+    if (fakeReaper.busyPortCount == 0)
+    {
+        return false;
+    }
+    fakeReaper.busyPortCount--;
+    return true;
 }
 
 static midi_Input* FakeCreateMIDIInput(int device)
@@ -215,7 +220,7 @@ static bool FakeGetTrackName(MediaTrack* track, char* name, int size)
 
 static ReaProject* FakeEnumProjects(int, char*, int)
 {
-    return (ReaProject*)(uintptr_t)fakeReaper.project;
+    return (ReaProject*)(uintptr_t)fakeReaper.project; // NOLINT(performance-no-int-to-ptr): only a handle
 }
 
 static bool FakeValidatePtr2(ReaProject* project, void* pointer, const char* type)
@@ -224,7 +229,7 @@ static bool FakeValidatePtr2(ReaProject* project, void* pointer, const char* typ
     {
         return pointer != nullptr;
     }
-    if ((project ? project : FakeEnumProjects(-1, nullptr, 0)) != (ReaProject*)(uintptr_t)1)
+    if ((uintptr_t)(project ? project : FakeEnumProjects(-1, nullptr, 0)) != 1)
     {
         return false; // has no tracks
     }
@@ -251,6 +256,7 @@ static void FakeStringToGuid(const char* text, GUID* guid)
 {
     unsigned long value = 0;
     *guid = {};
+    // NOLINTNEXTLINE(bugprone-unchecked-string-to-number-conversion): the tests use small numbers
     if (sscanf(text, "{%lu}", &value) == 1)
     {
         guid->Data1 = value;
@@ -676,7 +682,7 @@ double GetNormalized(const FakeParameter& parameter)
     {
         return (parameter.value - parameter.minimum) / (parameter.middle - parameter.minimum) * 0.5;
     }
-    return 0.5 + (parameter.value - parameter.middle) / (parameter.maximum - parameter.middle) * 0.5;
+    return 0.5 + ((parameter.value - parameter.middle) / (parameter.maximum - parameter.middle) * 0.5);
 }
 
 static void SetRaw(FakeParameter* parameter, double value)
@@ -687,7 +693,7 @@ static void SetRaw(FakeParameter* parameter, double value)
     }
     if (parameter->grid > 0)
     {
-        value = parameter->minimum + floor((value - parameter->minimum) / parameter->grid + 0.5) * parameter->grid;
+        value = parameter->minimum + (floor(((value - parameter->minimum) / parameter->grid) + 0.5) * parameter->grid);
     }
     parameter->value = std::clamp(value, parameter->minimum, parameter->maximum);
 }
@@ -697,11 +703,11 @@ static void SetNormalized(FakeParameter* parameter, double value)
     double middle = parameter->middle;
     if (value < 0.5)
     {
-        SetRaw(parameter, parameter->minimum + value * 2. * (middle - parameter->minimum));
+        SetRaw(parameter, parameter->minimum + (value * 2. * (middle - parameter->minimum)));
     }
     else
     {
-        SetRaw(parameter, middle + (value - 0.5) * 2. * (parameter->maximum - middle));
+        SetRaw(parameter, middle + ((value - 0.5) * 2. * (parameter->maximum - middle)));
     }
 }
 
@@ -968,7 +974,7 @@ static void FakeShowEffect(MediaTrack* track, int index, int flag)
     }
     if (flag == 3 && !effect->window && !effect->isOffline)
     {
-        effect->window = (HWND)(uintptr_t)++fakeReaper.windowCount;
+        effect->window = (HWND)(uintptr_t)++fakeReaper.windowCount; // NOLINT(performance-no-int-to-ptr): only a handle
         FocusWindow(track, index, false);
     }
     if (flag == 2)
@@ -1021,7 +1027,7 @@ static bool FindFocusedEffect(int* trackIndex, int* effectIndex)
     for (int i = 0; i < FakeEffectCount(focus.track); i++)
     {
         const FakeEffect* effect = GetEffect(focus.track, i);
-        if (memcmp(&effect->guid, &focus.guid, sizeof(GUID)))
+        if (memcmp(&effect->guid, &focus.guid, sizeof(GUID)) != 0)
         {
             continue;
         }
@@ -1165,11 +1171,11 @@ static void FakeEndUndoBlock(ReaProject*, const char* description, int flags)
 static int GetBandNumber(const FakeEffect* effect, const char* name, const char* prefix)
 {
     size_t size = strlen(prefix);
-    if (!effect || effect->isOffline || strncmp(name, prefix, size))
+    if (!effect || effect->isOffline || strncmp(name, prefix, size) != 0)
     {
         return -1;
     }
-    int band = atoi(name + size);
+    int band = (int)strtol(name + size, nullptr, 10);
     return band < (int)effect->bandTypes.size() ? band : -1;
 }
 
@@ -1210,7 +1216,7 @@ static bool FakeSetEffectConfig(MediaTrack* track, int index, const char* name, 
     {
         if (fakeReaper.hasChainSelection)
         {
-            SelectInChain(track, atoi(value));
+            SelectInChain(track, (int)strtol(value, nullptr, 10));
         }
         return fakeReaper.hasChainSelection;
     }
@@ -1223,11 +1229,11 @@ static bool FakeSetEffectConfig(MediaTrack* track, int index, const char* name, 
     }
     if (typeBand >= 0)
     {
-        effect->bandTypes[typeBand] = atoi(value);
+        effect->bandTypes[typeBand] = (int)strtol(value, nullptr, 10);
     }
     if (enabledBand >= 0)
     {
-        effect->areBandsOn[enabledBand] = atoi(value) != 0;
+        effect->areBandsOn[enabledBand] = strtol(value, nullptr, 10) != 0;
     }
     return false;
 }
@@ -1308,19 +1314,24 @@ FakeSetEqParameter(MediaTrack* track, int index, int bandType, int bandIndex, in
     {
         return true;
     }
-    FakeParameter* parameter = &effect->parameters[band * 3 + parameterType];
+    FakeParameter* parameter = &effect->parameters[(band * 3) + parameterType];
     parameter->isStuck = false;
     SetNormalized(parameter, value);
     parameter->isStuck = true;
-    Touch(track, index, band * 3 + parameterType);
+    Touch(track, index, (band * 3) + parameterType);
     return true;
 }
 
 static bool FakeEffectName(MediaTrack* track, int index, char* name, int size)
 {
     const FakeEffect* effect = GetEffect(track, index);
-    snprintf(name, size, "%s", !effect ? "" : effect->newName.empty() ? effect->name.c_str() : effect->newName.c_str());
-    return effect != nullptr;
+    if (!effect)
+    {
+        snprintf(name, size, "%s", "");
+        return false;
+    }
+    snprintf(name, size, "%s", effect->newName.empty() ? effect->name.c_str() : effect->newName.c_str());
+    return true;
 }
 
 static double FakeGetPeakInfo(MediaTrack* track, int)
@@ -1336,7 +1347,7 @@ static double FakeDB2SLIDER(double db)
 
 static double FakeSLIDER2DB(double position)
 {
-    return position / 1000. * 72. - 60.;
+    return (position / 1000. * 72.) - 60.;
 }
 
 static void FakeMain_OnCommand(int command, int)
@@ -1381,7 +1392,7 @@ static double FakeGetPosition()
 static double FakeTimeToBeats(ReaProject*, double time, int* measures, int*, double*, int*)
 {
     *measures = (int)floor(time / 2.);
-    return time * 2. - *measures * 4;
+    return (time * 2.) - (*measures * 4);
 }
 
 static void* FakeProjectConfigVarAddr(ReaProject*, int offset)
@@ -1405,6 +1416,8 @@ static int FakeGetNumMIDIDevices()
     return 0;
 }
 
+// WDL dictates the names.
+// NOLINTBEGIN(bugprone-reserved-identifier)
 const char* __localizeFunc(const char* text, const char*, int)
 {
     return text;
@@ -1415,7 +1428,9 @@ HWND __localizeDialog(HINSTANCE, const char*, HWND, DLGPROC, LPARAM, int)
     return nullptr;
 }
 
-#define FAKE(name, function) name = &Unchecked<&function>::call
+// NOLINTEND(bugprone-reserved-identifier)
+
+#define FAKE(name, function) ((name) = &Unchecked<&(function)>::call)
 
 void ResetFakeReaper(int trackCount)
 {
@@ -1537,7 +1552,8 @@ void ClickFakeEffect(int track, int effect)
     FakeEffect* clicked = &fakeReaper.tracks[track]->effects[effect];
     if (!clicked->window)
     {
-        clicked->window = (HWND)(uintptr_t)(1000 + 100 * track + effect);
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): only a handle
+        clicked->window = (HWND)(uintptr_t)(1000 + (100 * track) + effect);
     }
     FocusWindow(GetFakeTrack(track), effect, false);
 }

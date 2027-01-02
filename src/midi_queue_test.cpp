@@ -87,7 +87,7 @@ TEST(MidiQueue, HandsMessagesToAnotherThread)
             for (int i = 0; i < count; i++)
             {
                 unsigned char message[7] = {0};
-                int size = 4 + i % 4;
+                int size = 4 + (i % 4);
                 memcpy(message, &i, sizeof(i));
                 while (!PushMidi(queue.get(), message, size))
                 {
@@ -108,7 +108,7 @@ TEST(MidiQueue, HandsMessagesToAnotherThread)
         }
         int value = 0;
         memcpy(&value, message, sizeof(value));
-        if (value != i || size != 4 + i % 4)
+        if (value != i || size != 4 + (i % 4))
         {
             mismatches++;
         }

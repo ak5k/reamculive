@@ -101,7 +101,7 @@ enum
 {
     MODE_TRACK = 1,
     MODE_SENDS = 2,
-    MODE_PLUGIN = 4
+    MODE_PLUGIN = 4,
 };
 
 // What one fader or V-Pot controls
@@ -113,7 +113,7 @@ enum
     TARGET_SEND_VOLUME,
     TARGET_SEND_PAN,
     TARGET_PARAMETER,
-    TARGET_EQ
+    TARGET_EQ,
 };
 
 // What the master fader controls
@@ -121,7 +121,7 @@ enum
 {
     MASTER_NOTHING,
     MASTER_VOLUME, // or the pan, of the master track or the output track
-    MASTER_PARAMETER
+    MASTER_PARAMETER,
 };
 
 namespace ReaMCULive
@@ -287,35 +287,35 @@ static double int14ToVol(int value)
 
 static double int14ToPan(int value)
 {
-    return 1.0 - value / (FADER_MAX * 0.5);
+    return 1.0 - (value / (FADER_MAX * 0.5));
 }
 
 static int volToInt14(double vol)
 {
     double d = DB2SLIDER(VAL2DB(vol)) * FADER_MAX / 1000.0;
-    return (int)(std::clamp(d, 0.0, FADER_MAX) + 0.5);
+    return (int)lround(std::clamp(d, 0.0, FADER_MAX));
 }
 
 static int panToInt14(double pan)
 {
     double d = (1.0 - pan) * FADER_MAX * 0.5;
-    return (int)(std::clamp(d, 0.0, FADER_MAX) + 0.5);
+    return (int)lround(std::clamp(d, 0.0, FADER_MAX));
 }
 
 static int normalizedToInt14(double value)
 {
-    return (int)(std::clamp(value, 0.0, 1.0) * FADER_MAX + 0.5);
+    return (int)lround(std::clamp(value, 0.0, 1.0) * FADER_MAX);
 }
 
 static unsigned char volToChar(double vol)
 {
     double d = DB2SLIDER(VAL2DB(vol)) * 127.0 / 1000.0;
-    return (unsigned char)(std::clamp(d, 0.0, 127.0) + 0.5);
+    return (unsigned char)lround(std::clamp(d, 0.0, 127.0));
 }
 
 static unsigned char panToChar(double pan)
 {
-    return (unsigned char)(std::clamp((pan + 1.0) * 63.5, 0.0, 127.0) + 0.5);
+    return (unsigned char)lround(std::clamp((pan + 1.0) * 63.5, 0.0, 127.0));
 }
 
 static int dbToMeterLevel(double db)
@@ -343,7 +343,7 @@ static int CopyDisplayText(char* out, const char* text, int size)
 
 static void FormatVolume(double volume, char text[VALUE_TEXT_SIZE])
 {
-    int tenths = (int)floor(VAL2DB(volume) * 10. + 0.5);
+    int tenths = (int)floor((VAL2DB(volume) * 10.) + 0.5);
     if (tenths <= -1500) // the lowest value of VAL2DB
     {
         snprintf(text, VALUE_TEXT_SIZE, "-inf");
@@ -356,7 +356,7 @@ static void FormatVolume(double volume, char text[VALUE_TEXT_SIZE])
 
 static void FormatPan(double pan, char text[VALUE_TEXT_SIZE])
 {
-    int percent = (int)floor(fabs(pan) * 100. + 0.5);
+    int percent = (int)floor((fabs(pan) * 100.) + 0.5);
     if (percent == 0)
     {
         snprintf(text, VALUE_TEXT_SIZE, "C");
@@ -396,6 +396,7 @@ static int GetSendIndex(MediaTrack* src, MediaTrack* dst)
     int count = GetTrackNumSends(src, 0);
     for (int i = 0; i < count; i++)
     {
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): REAPER returns the track as a number
         MediaTrack* target = (MediaTrack*)(uintptr_t)GetTrackSendInfo_Value(src, 0, i, "P_DESTTRACK");
         if (target == dst)
         {
@@ -442,7 +443,7 @@ static void GetShortEffectName(MediaTrack* track, int effect, char name[TEXT_SIZ
     char original[TEXT_SIZE] = "";
     TrackFX_GetFXName(track, effect, name, TEXT_SIZE);
     TrackFX_GetNamedConfigParm(track, effect, "fx_name", original, TEXT_SIZE);
-    if (strcmp(name, original))
+    if (strcmp(name, original) != 0)
     {
         return;
     }
@@ -653,8 +654,9 @@ static bool GetTargetValue(const Target* target, double* value)
     case TARGET_EQ:
         *value = GetEqPosition(&target->eq);
         return true;
+    default:
+        return false;
     }
-    return false;
 }
 
 // Changes a volume or pan. A relative volume is in dB.
@@ -674,6 +676,8 @@ static void SetTargetValue(const Target* target, double value, bool isRelative)
         break;
     case TARGET_SEND_PAN:
         CSurf_OnSendPanChange(track, target->send, value, isRelative);
+        break;
+    default:
         break;
     }
 }
@@ -701,6 +705,7 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
     {
         char formatted[TEXT_SIZE] = "";
         TrackFX_GetFormattedParamValue(target->track, target->effect, target->parameter, formatted, TEXT_SIZE);
+        // NOLINTNEXTLINE(readability-suspicious-call-argument): text is the output here
         int length = CopyDisplayText(text, formatted, STRIP_TEXT_SIZE - 1);
         while (length > 0 && (text[length - 1] == ' ' || text[length - 1] == '.'))
         {
@@ -710,6 +715,8 @@ static void GetTargetText(const Target* target, char text[VALUE_TEXT_SIZE])
     }
     case TARGET_EQ:
         GetEqText(&target->eq, text);
+        break;
+    default:
         break;
     }
 }
@@ -1186,7 +1193,7 @@ public:
         target.effect = effect.index;
         if (!IsEqShown())
         {
-            int number = m_parameter_page * STRIP_COUNT + strip;
+            int number = (m_parameter_page * STRIP_COUNT) + strip;
             int mapped = GetMappedParameter(&m_mapping, control, number);
             target.parameter = mapped < 0 ? number : mapped;
             if (target.parameter < count)
@@ -1199,7 +1206,7 @@ public:
         target.eq = {m_effect_track, effect.index, &m_equalizer, m_parameter_page, strip};
         if (control == CONTROL_FADER)
         {
-            target.eq.band += strip - m_parameter_page % STRIP_COUNT;
+            target.eq.band += strip - (m_parameter_page % STRIP_COUNT);
             target.eq.id = EQ_GAIN;
         }
         if (count == 0 || count != m_equalizer.parameterCount || !HasEqControl(&target.eq))
@@ -1305,8 +1312,8 @@ public:
 
     void SendBankNumber(int offset)
     {
-        Send(0xb0, 0x40 + 11, '0' + (offset + 1) / 10 % 10);
-        Send(0xb0, 0x40 + 10, '0' + (offset + 1) % 10);
+        Send(0xb0, 0x40 + 11, '0' + ((offset + 1) / 10 % 10));
+        Send(0xb0, 0x40 + 10, '0' + ((offset + 1) % 10));
     }
 
     // Whether the unit shows the text already, padded with spaces to `pad` characters.
@@ -1343,7 +1350,7 @@ public:
         for (int sent = 0; sent < pad;)
         {
             int position = pos + sent;
-            int size = std::min(pad - sent, DISPLAY_ROW_SIZE - position % DISPLAY_ROW_SIZE);
+            int size = std::min(pad - sent, DISPLAY_ROW_SIZE - (position % DISPLAY_ROW_SIZE));
             unsigned char data[2 + DISPLAY_ROW_SIZE] = {0x12, (unsigned char)position};
             memcpy(data + 2, m_display + position, size);
             SendSysex(data, 2 + size);
@@ -1401,7 +1408,8 @@ public:
         const unsigned char* bytes = evt->midi_message;
         const unsigned char header[] = {0xf0, 0x00, 0x00, 0x66};
         if (evt->size < 7
-            || memcmp(bytes, header, sizeof(header))
+            || memcmp(bytes, header, sizeof(header)) != 0
+            // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): a longer message goes on after the end of its struct
             || (bytes[4] != 0x14 && bytes[4] != 0x15)
             || bytes[5] != 0x01)
         {
@@ -1574,7 +1582,7 @@ public:
         // JSFX report the resolution of continuous parameters as their step.
         if (hasSteps && step >= PARAMETER_STEP * (maximum - minimum))
         {
-            pluginValue = std::clamp(pluginValue + steps * step, minimum, maximum);
+            pluginValue = std::clamp(pluginValue + (steps * step), minimum, maximum);
             TrackFX_SetParam(track, target->effect, target->parameter, pluginValue);
             double result = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
             RememberMove(CONTROL_ENCODER, encoder, target, result);
@@ -1587,7 +1595,7 @@ public:
         {
             value = move->wanted;
         }
-        SetParameter(CONTROL_ENCODER, encoder, target, std::clamp(value + steps * PARAMETER_STEP, 0.0, 1.0));
+        SetParameter(CONTROL_ENCODER, encoder, target, std::clamp(value + (steps * PARAMETER_STEP), 0.0, 1.0));
     }
 
     bool IsHolding(MediaTrack* track, const GUID* guid, int parameter) const
@@ -1840,7 +1848,7 @@ public:
     // open. "chain_sel" exists since REAPER 7.06, and unlike TrackFX_Show() it leaves
     // the keyboard focus alone. An effect with a floating window is left out, as REAPER
     // would give the focus to that window.
-    void ShowInChain(MediaTrack* track, int index)
+    void ShowInChain(MediaTrack* track, int index) const
     {
         if (!IsFollowingFocus() || index < 0 || TrackFX_GetFloatingWindow(track, index))
         {
@@ -1980,7 +1988,7 @@ public:
         ShowPage();
     }
 
-    void OnEffectMute(int index)
+    void OnEffectMute(int index) const
     {
         if (m_effect_track && index < TrackFX_GetCount(m_effect_track))
         {
@@ -2059,7 +2067,7 @@ public:
     }
 
     // Skips tracks that the mixer doesn't show.
-    void SelectNextTrack(int direction)
+    void SelectNextTrack(int direction) const
     {
         int id = m_track ? std::max(CSurf_TrackToID(m_track, true), 0) : 0;
         MediaTrack* track = id + direction > 0 ? CSurf_TrackFromID(id + direction, true) : nullptr;
@@ -2069,7 +2077,7 @@ public:
         }
     }
 
-    void OnJogWheel(int value)
+    void OnJogWheel(int value) const
     {
         if (!m_is_default)
         {
@@ -2116,7 +2124,7 @@ public:
         SetSurfaceMute(tr, !isMuted);
     }
 
-    void OnSolo(MediaTrack* tr, bool isDoubleClick)
+    static void OnSolo(MediaTrack* tr, bool isDoubleClick)
     {
         if (isDoubleClick)
         {
@@ -2127,7 +2135,7 @@ public:
 
     // The first press selects only this track, so the second one of a double
     // press leaves nothing selected.
-    void OnChannelSelect(MediaTrack* tr, bool isDoubleClick)
+    void OnChannelSelect(MediaTrack* tr, bool isDoubleClick) const
     {
         if (!isDoubleClick)
         {
@@ -2144,7 +2152,7 @@ public:
     }
 
     // The send faders show the sends to the selected track.
-    void RefreshSends()
+    void RefreshSends() const
     {
         if (g_is_split || m_mode == MODE_SENDS)
         {
@@ -2153,7 +2161,7 @@ public:
     }
 
     // Buttons that REAPER doesn't have a mode for yet are left to scripts.
-    void OnModeSet(int mode)
+    void OnModeSet(int mode) const
     {
         int bit = 1 << (mode - 1);
         if (g_mcu_list.size() == 1)
@@ -2304,7 +2312,7 @@ public:
             MIDI_event_t event = {
                 0,
                 3,
-                {(unsigned char)(0xbf - action.modifiers), (unsigned char)action.button}
+                {(unsigned char)(0xbf - action.modifiers), (unsigned char)action.button},
             };
             if (action.command)
             {
@@ -2390,7 +2398,7 @@ public:
         }
         else if (button <= 0x1f)
         {
-            MediaTrack* tr = GetTrackFromID(button % STRIP_COUNT + GetBankOffset());
+            MediaTrack* tr = GetTrackFromID((button % STRIP_COUNT) + GetBankOffset());
             if (!tr)
             {
                 return;
@@ -2577,7 +2585,7 @@ public:
         {
             TurnOffLights(); // the reset moves the motors
         }
-        CloseNoReset();
+        CSurf_MCULive::CloseNoReset(); // not that of a derived class, which is already destroyed
     }
 
     const char* GetTypeString() override
@@ -2794,7 +2802,7 @@ public:
             return;
         }
         m_motor_target[fader] = value;
-        m_motor_due[fader] = m_now + m_motor_delay_ms / 1000.;
+        m_motor_due[fader] = m_now + (m_motor_delay_ms / 1000.);
     }
 
     void SetTrackListChange() override
@@ -3117,7 +3125,7 @@ public:
             return;
         }
         int offset = GetBank(m_is_split);
-        int page = offset / GetBankSize(m_is_split) - m_offset;
+        int page = (offset / GetBankSize(m_is_split)) - m_offset;
         if (m_mode == MODE_PLUGIN)
         {
             page = m_parameter_page;
@@ -3153,7 +3161,7 @@ public:
         ShowPage();
     }
 
-    void OnBankChannel(bool isIncrease)
+    void OnBankChannel(bool isIncrease) const
     {
         int offset = GetBank(m_is_split);
         int bankSize = GetBankSize(m_is_split);
@@ -3171,7 +3179,7 @@ public:
     }
 
     // !! rec buttons as page navigatores !!
-    void OnPage(int button)
+    void OnPage(int button) const
     {
         int offset = GetBank(m_is_split);
         int newOffset = (m_offset + button) * GetBankSize(m_is_split);
@@ -3192,7 +3200,7 @@ public:
         int bankSize = GetBankSize(false);
         if (position >= 0 && (position < g_allmcus_bank_offset || position >= g_allmcus_bank_offset + bankSize))
         {
-            SetBank(false, position - position % bankSize);
+            SetBank(false, position - (position % bankSize));
         }
         RefreshSends();
     }
@@ -3287,7 +3295,7 @@ static void parseParms(const char* str, int parms[PARM_COUNT])
             {
                 break;
             }
-            parms[x++] = atoi(p);
+            parms[x++] = (int)strtol(p, nullptr, 10);
             while (*p && *p != ' ')
             {
                 p++;
@@ -3347,7 +3355,7 @@ void CSurf_MCULive::RunPluginStrips(EffectPlace effect)
 
         Target target = GetTarget(CONTROL_ENCODER, i, effect);
         double value = 0;
-        int ring = GetTargetValue(&target, &value) ? (int)(std::clamp(value, 0.0, 1.0) * 127 + 0.5) : 0;
+        int ring = GetTargetValue(&target, &value) ? (int)lround(std::clamp(value, 0.0, 1.0) * 127) : 0;
         if (m_pan_lastpos[i] != ring)
         {
             m_pan_lastpos[i] = ring;
@@ -3358,7 +3366,7 @@ void CSurf_MCULive::RunPluginStrips(EffectPlace effect)
         int lights[3] = {0, isOff ? 0x7f : 0, i == effect.index ? 0x7f : 0}; // solo, mute and select
         for (int k = 0; k < 3; k++)
         {
-            int light = k * STRIP_COUNT + i;
+            int light = (k * STRIP_COUNT) + i;
             if (m_strip_lights[light] == lights[k])
             {
                 continue;
@@ -3423,7 +3431,7 @@ void CSurf_MCULive::WriteStripText(int row, int strip, const char* text, bool is
         return;
     }
     memcpy(m_strip_texts[row][strip], shown, sizeof(shown));
-    UpdateMackieDisplay(row * DISPLAY_ROW_SIZE + strip * STRIP_TEXT_SIZE, shown, STRIP_TEXT_SIZE);
+    UpdateMackieDisplay((row * DISPLAY_ROW_SIZE) + (strip * STRIP_TEXT_SIZE), shown, STRIP_TEXT_SIZE);
 }
 
 // Puts the sign of a negative number before its first digit, if there is room.
@@ -3526,13 +3534,13 @@ void CSurf_MCULive::RunTimeDisplay()
         int nm = abs(measure);
         if (nm >= 100)
         {
-            bla[0] = '0' + (nm / 100) % 10; // bars hund
+            bla[0] = '0' + ((nm / 100) % 10); // bars hund
         }
         if (nm >= 10)
         {
-            bla[1] = '0' + (nm / 10) % 10; // barstens
+            bla[1] = '0' + ((nm / 10) % 10); // barstens
         }
-        bla[2] = '0' + (nm) % 10; // bars
+        bla[2] = '0' + (nm % 10); // bars
         if (measure < 0)
         {
             AddMinus(bla);
@@ -3541,12 +3549,12 @@ void CSurf_MCULive::RunTimeDisplay()
         int nb = (int)nbeats + 1;
         if (nb >= 10)
         {
-            bla[3] = '0' + (nb / 10) % 10; // beats tens
+            bla[3] = '0' + ((nb / 10) % 10); // beats tens
         }
-        bla[4] = '0' + (nb) % 10; // beats
+        bla[4] = '0' + (nb % 10); // beats
 
-        bla[7] = '0' + (fracbeats / 100) % 10;
-        bla[8] = '0' + (fracbeats / 10) % 10;
+        bla[7] = '0' + ((fracbeats / 100) % 10);
+        bla[8] = '0' + ((fracbeats / 10) % 10);
         bla[9] = '0' + (fracbeats % 10); // frames
     }
     else
@@ -3557,23 +3565,23 @@ void CSurf_MCULive::RunTimeDisplay()
 
         if (ipp >= 360000)
         {
-            bla[0] = '0' + (ipp / 360000) % 10; // hours hundreds
+            bla[0] = '0' + ((ipp / 360000) % 10); // hours hundreds
         }
         if (ipp >= 36000)
         {
-            bla[1] = '0' + (ipp / 36000) % 10; // hours tens
+            bla[1] = '0' + ((ipp / 36000) % 10); // hours tens
         }
         if (ipp >= 3600)
         {
-            bla[2] = '0' + (ipp / 3600) % 10; // hours
+            bla[2] = '0' + ((ipp / 3600) % 10); // hours
         }
 
-        bla[3] = '0' + (ipp / 600) % 6; // min tens
-        bla[4] = '0' + (ipp / 60) % 10; // min
-        bla[5] = '0' + (ipp / 10) % 6;  // sec tens
-        bla[6] = '0' + (ipp % 10);      // sec
-        bla[7] = '0' + (fr / 100) % 10;
-        bla[8] = '0' + (fr / 10) % 10;
+        bla[3] = '0' + ((ipp / 600) % 6); // min tens
+        bla[4] = '0' + ((ipp / 60) % 10); // min
+        bla[5] = '0' + ((ipp / 10) % 6);  // sec tens
+        bla[6] = '0' + (ipp % 10);        // sec
+        bla[7] = '0' + ((fr / 100) % 10);
+        bla[8] = '0' + ((fr / 10) % 10);
         bla[9] = '0' + (fr % 10); // frames
         if (pp < 0)
         {
@@ -3689,7 +3697,7 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_INITDIALOG:
     {
         int parms[PARM_COUNT];
-        parseParms((const char*)lParam, parms);
+        parseParms((const char*)lParam, parms); // NOLINT(performance-no-int-to-ptr): Windows passes it so
         FillDeviceList(hwndDlg, IDC_COMBO2, GetNumMIDIInputs(), GetMIDIInputName, parms[2]);
         FillDeviceList(hwndDlg, IDC_COMBO3, GetNumMIDIOutputs(), GetMIDIOutputName, parms[3]);
         SetDlgItemInt(hwndDlg, IDC_EDIT1, parms[0], TRUE);
@@ -3755,7 +3763,7 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 cflags |= eq << CONFIG_EQ_SHIFT;
             }
             snprintf(
-                (char*)lParam,
+                (char*)lParam, // NOLINT(performance-no-int-to-ptr): Windows passes it so
                 wParam,
                 "%d %d %d %d %d %d",
                 isOffset ? std::max(offset, 0) : 0,
@@ -3767,11 +3775,13 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             );
         }
         break;
+    default:
+        break;
     }
     return 0;
 }
 
-static HWND configFunc(const char* type_string, HWND parent, const char* initConfigString)
+static HWND configFunc(const char*, HWND parent, const char* initConfigString)
 {
     return CreateDialogParam(g_hInst, MAKEINTRESOURCE(IDD_SURFACEEDIT_MCU1), parent, dlgProc, (LPARAM)initConfigString);
 }
@@ -3814,6 +3824,12 @@ static CSurf_MCULive* GetSurfaceWithOutput(int device)
 static bool IsInRange(int value, int count)
 {
     return value >= 0 && value < count;
+}
+
+// False also for NaN
+static bool IsPart(double value)
+{
+    return value >= 0 && value <= 1;
 }
 
 static const char* defstring_Map =
@@ -4089,7 +4105,7 @@ static int GetEffectName(int device, char* textOut, int textOut_sz)
     char name[TEXT_SIZE] = "";
     GetTrackName(mcu->m_effect_track, track, TEXT_SIZE);
     GetShortEffectName(mcu->m_effect_track, effect, name);
-    char text[2 * TEXT_SIZE + 2] = "";
+    char text[(2 * TEXT_SIZE) + 2] = "";
     snprintf(text, sizeof(text), "%s: %s", track, name);
     snprintf(textOut, textOut_sz, "%s", text);
     return (int)strlen(text);
@@ -4122,7 +4138,7 @@ static int GetFXMapping(const char* fxIdent, int control, int number)
     {
         return -2;
     }
-    if (strcmp(g_read_mapping.identifier, fxIdent))
+    if (strcmp(g_read_mapping.identifier, fxIdent) != 0)
     {
         LoadMapping(&g_read_mapping.mapping, fxIdent);
         snprintf(g_read_mapping.identifier, IDENTIFIER_SIZE, "%s", fxIdent);
@@ -4291,7 +4307,7 @@ static const char* defstring_SetFaderValue =
 static int SetFaderValue(int device, int faderIdx, double val, int type)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
-    if (!mcu || !IsInRange(faderIdx, FADER_COUNT) || !(val >= 0 && val <= 1))
+    if (!mcu || !IsInRange(faderIdx, FADER_COUNT) || !IsPart(val))
     {
         return -1;
     }
@@ -4299,7 +4315,7 @@ static int SetFaderValue(int device, int faderIdx, double val, int type)
     int newVal = -1;
     if (type == 0)
     {
-        newVal = (int)(val * FADER_MAX + 0.5);
+        newVal = (int)lround(val * FADER_MAX);
     }
     else if (type == 1)
     {
@@ -4331,7 +4347,7 @@ static const char* defstring_SetEncoderValue =
 static int SetEncoderValue(int device, int encIdx, double val, int type)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
-    if (!mcu || !IsInRange(encIdx, STRIP_COUNT) || !(val >= 0 && val <= 1))
+    if (!mcu || !IsInRange(encIdx, STRIP_COUNT) || !IsPart(val))
     {
         return -1;
     }
@@ -4366,12 +4382,12 @@ static const char* defstring_SetMeterValue =
 static int SetMeterValue(int device, int meterIdx, double val, int type)
 {
     CSurf_MCULive* mcu = GetSurfaceWithOutput(device);
-    if (!mcu || !IsInRange(meterIdx, STRIP_COUNT) || !(val >= 0 && val <= 1))
+    if (!mcu || !IsInRange(meterIdx, STRIP_COUNT) || !IsPart(val))
     {
         return -1;
     }
 
-    int level = (int)(val * VU_MAX_LEVEL + 0.5);
+    int level = (int)lround(val * VU_MAX_LEVEL);
     if (type == 1)
     {
         mcu->DecayMeter(meterIdx, time_precise());
@@ -4611,11 +4627,11 @@ struct ApiFunction
 
 #define API_FUNCTION(name)       \
     {"API_MCULive_" #name,       \
-     (void*)&name,               \
+     (void*)&(name),             \
      "APIdef_MCULive_" #name,    \
      defstring_##name,           \
      "APIvararg_MCULive_" #name, \
-     (void*)&ReaScript::Call<&name>}
+     (void*)&ReaScript::Call<&(name)>}
 
 void RegisterAPI()
 {

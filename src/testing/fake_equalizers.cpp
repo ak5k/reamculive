@@ -47,7 +47,7 @@ FakeEffect MakeReaEq()
         0.28950598835945, // 300 Hz
         0.47604861855507, // 1000 Hz
         0.73935085535049, // 5000 Hz
-        0.14143806695938
+        0.14143806695938,
     };
     const double widths[] = {0.2, 0.5, 0.5, 0.2, 0.5}; // 0.8 and 2 octaves
     for (int i = 0; i < 5; i++)
@@ -78,14 +78,22 @@ static std::string FormatProQ4Slope(double value)
     {
         return "Brickwall";
     }
-    double slope = value <= 0.6 ? value * 60. : value <= 0.7 ? 36. + (value - 0.6) * 120. : 48. + (value - 0.7) * 240.;
+    double slope = value * 60.;
+    if (value > 0.7)
+    {
+        slope = 48. + ((value - 0.7) * 240.);
+    }
+    else if (value > 0.6)
+    {
+        slope = 36. + ((value - 0.6) * 120.);
+    }
     return Format("%.0f dB/oct", slope);
 }
 
 // Only the part above -48 dB
 static std::string FormatProQ4Threshold(double value)
 {
-    return value == 1. ? "Auto" : Format("%.1f dB", value * 60. - 60.);
+    return value == 1. ? "Auto" : Format("%.1f dB", (value * 60.) - 60.);
 }
 
 FakeEffect MakeProQ4()
