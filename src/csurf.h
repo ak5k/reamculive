@@ -1,3 +1,10 @@
+/*
+** From reaper_csurf
+** Copyright (C) 2006-2008 Cockos Incorporated
+** License: LGPL.
+** Changed by ak5k since 2023, see NOTICE.
+*/
+
 #pragma once
 
 #include <WDL/wdltypes.h>

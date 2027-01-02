@@ -1,0 +1,29 @@
+ReaMCULive
+https://github.com/ak5k/reamculive
+
+ReaMCULive is under the MIT License, see LICENSE, except for the files below.
+
+These files come from reaper_csurf, which is a part of the REAPER SDK:
+https://github.com/justinfrankel/reaper-sdk/tree/main/reaper-plugins/reaper_csurf
+
+  File in ReaMCULive    Origin in reaper_csurf
+  src/csurf_mcu.cpp     csurf_mcu.cpp
+  src/main.cpp          csurf_main.cpp
+  src/csurf.h           csurf.h
+  src/res.rc            res.rc
+  src/res.rc_mac_dlg    generated from res.rc
+  src/resource.h        resource.h
+  mcu.txt               the comment at the top of csurf_mcu.cpp
+
+  Copyright (C) 2006-2008 Cockos Incorporated
+  License: LGPL.
+
+ak5k has changed them since 2023. The Git history has the date of each change.
+
+Cockos names no version of the GNU Lesser General Public License, so you can
+choose any version that the Free Software Foundation has published.
+LICENSE-LGPL is a copy of version 2.1.
+
+The plug-in binaries (reaper_reamculive-*) contain these files, so the LGPL
+applies to the binaries, too. Their source code and how to build them are at
+https://github.com/ak5k/reamculive, where each release has a tag.

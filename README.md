@@ -282,3 +282,7 @@ ctest --preset linux -j
 The build installs the plug-in to your REAPER; add `-DCMAKE_INSTALL_PREFIX=<folder>` to the `cmake --preset` command to install it elsewhere. Quit REAPER before you build again on Windows.
 
 After changing `src/res.rc`, regenerate the dialogs for macOS and Linux with `perl build/linux/_deps/wdl-src/WDL/swell/swell_resgen.pl --force src/res.rc`.
+
+## License
+
+[MIT](LICENSE), except for the files that come from Cockos's `reaper_csurf`, which are under the [LGPL](LICENSE-LGPL). [NOTICE](NOTICE) lists them. They are a part of the plug-in, so the LGPL applies to the plug-in binaries, too.

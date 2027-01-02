@@ -2,6 +2,11 @@
 // Microsoft Developer Studio generated include file.
 // Used by res.rc
 //
+// From reaper_csurf
+// Copyright (C) 2006-2008 Cockos Incorporated
+// License: LGPL.
+// Changed by ak5k since 2023, see NOTICE.
+//
 #define IDD_OSC_LISTEN       102
 #define IDD_SURFACEEDIT_MCU  264
 #define IDD_SURFACEEDIT_MCU1 265

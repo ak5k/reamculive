@@ -3,6 +3,7 @@
 ** MCU support
 ** Copyright (C) 2006-2008 Cockos Incorporated
 ** License: LGPL.
+** Changed by ak5k since 2023, see NOTICE.
 */
 #include "csurf.h"
 #include "equalizer.h"

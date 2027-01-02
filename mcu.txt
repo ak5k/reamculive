@@ -1,5 +1,10 @@
 /* 
 
+From reaper_csurf
+Copyright (C) 2006-2008 Cockos Incorporated
+License: LGPL.
+Changed by ak5k since 2023, see NOTICE.
+
 MCU documentation:
 MCU=>PC:
   The MCU seems to send, when it boots (or is reset) F0 00 00 66 14 01 58 59 5A 57 18 61 05 57 18 61 05 F7
