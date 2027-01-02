@@ -293,35 +293,35 @@ static double int14ToPan(int value)
 static int volToInt14(double vol)
 {
     double d = DB2SLIDER(VAL2DB(vol)) * FADER_MAX / 1000.0;
-    return (int)lround(std::clamp(d, 0.0, FADER_MAX));
+    return (int)lround(std::min(std::max(d, 0.0), FADER_MAX));
 }
 
 static int panToInt14(double pan)
 {
     double d = (1.0 - pan) * FADER_MAX * 0.5;
-    return (int)lround(std::clamp(d, 0.0, FADER_MAX));
+    return (int)lround(std::min(std::max(d, 0.0), FADER_MAX));
 }
 
 static int normalizedToInt14(double value)
 {
-    return (int)lround(std::clamp(value, 0.0, 1.0) * FADER_MAX);
+    return (int)lround(std::min(std::max(value, 0.0), 1.0) * FADER_MAX);
 }
 
 static unsigned char volToChar(double vol)
 {
     double d = DB2SLIDER(VAL2DB(vol)) * 127.0 / 1000.0;
-    return (unsigned char)lround(std::clamp(d, 0.0, 127.0));
+    return (unsigned char)lround(std::min(std::max(d, 0.0), 127.0));
 }
 
 static unsigned char panToChar(double pan)
 {
-    return (unsigned char)lround(std::clamp((pan + 1.0) * 63.5, 0.0, 127.0));
+    return (unsigned char)lround(std::min(std::max((pan + 1.0) * 63.5, 0.0), 127.0));
 }
 
 static int dbToMeterLevel(double db)
 {
     double level = (db + VU_BOTTOM) * VU_MAX_LEVEL / VU_BOTTOM;
-    return (int)std::clamp(level, 0.0, (double)VU_MAX_LEVEL);
+    return (int)std::min(std::max(level, 0.0), (double)VU_MAX_LEVEL);
 }
 
 // Copies up to `size` characters and returns their number. Characters that the
@@ -1323,7 +1323,7 @@ public:
         {
             return false;
         }
-        pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
+        pad = std::min(std::max(pad, 0), DISPLAY_SIZE - pos);
         char padded[DISPLAY_SIZE];
         memset(padded, ' ', sizeof(padded));
         CopyDisplayText(padded, text, pad);
@@ -1337,7 +1337,7 @@ public:
         {
             return;
         }
-        pad = std::clamp(pad, 0, DISPLAY_SIZE - pos);
+        pad = std::min(std::max(pad, 0), DISPLAY_SIZE - pos);
 
         memset(m_display + pos, ' ', pad);
         CopyDisplayText(m_display + pos, text, pad);
@@ -1582,7 +1582,7 @@ public:
         // JSFX report the resolution of continuous parameters as their step.
         if (hasSteps && step >= PARAMETER_STEP * (maximum - minimum))
         {
-            pluginValue = std::clamp(pluginValue + (steps * step), minimum, maximum);
+            pluginValue = std::min(std::max(pluginValue + (steps * step), minimum), maximum);
             TrackFX_SetParam(track, target->effect, target->parameter, pluginValue);
             double result = TrackFX_GetParamNormalized(track, target->effect, target->parameter);
             RememberMove(CONTROL_ENCODER, encoder, target, result);
@@ -1595,7 +1595,7 @@ public:
         {
             value = move->wanted;
         }
-        SetParameter(CONTROL_ENCODER, encoder, target, std::clamp(value + (steps * PARAMETER_STEP), 0.0, 1.0));
+        SetParameter(CONTROL_ENCODER, encoder, target, std::min(std::max(value + (steps * PARAMETER_STEP), 0.0), 1.0));
     }
 
     bool IsHolding(MediaTrack* track, const GUID* guid, int parameter) const
@@ -3303,7 +3303,7 @@ static void parseParms(const char* str, int parms[PARM_COUNT])
         }
     }
     parms[0] = std::max(parms[0], 0);
-    parms[5] = std::clamp(parms[5], 0, MOTOR_DELAY_MAX_MS);
+    parms[5] = std::min(std::max(parms[5], 0), MOTOR_DELAY_MAX_MS);
 }
 
 void CSurf_MCULive::RunOutput()
@@ -3355,7 +3355,7 @@ void CSurf_MCULive::RunPluginStrips(EffectPlace effect)
 
         Target target = GetTarget(CONTROL_ENCODER, i, effect);
         double value = 0;
-        int ring = GetTargetValue(&target, &value) ? (int)lround(std::clamp(value, 0.0, 1.0) * 127) : 0;
+        int ring = GetTargetValue(&target, &value) ? (int)lround(std::min(std::max(value, 0.0), 1.0) * 127) : 0;
         if (m_pan_lastpos[i] != ring)
         {
             m_pan_lastpos[i] = ring;
@@ -3771,7 +3771,7 @@ static WDL_DLGRET dlgProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 GetSelectedDevice(hwndDlg, IDC_COMBO2),
                 GetSelectedDevice(hwndDlg, IDC_COMBO3),
                 cflags,
-                isDelay ? std::clamp(delay, 0, MOTOR_DELAY_MAX_MS) : MOTOR_DELAY_DEFAULT_MS
+                isDelay ? std::min(std::max(delay, 0), MOTOR_DELAY_MAX_MS) : MOTOR_DELAY_DEFAULT_MS
             );
         }
         break;
@@ -4631,7 +4631,7 @@ struct ApiFunction
      "APIdef_MCULive_" #name,    \
      defstring_##name,           \
      "APIvararg_MCULive_" #name, \
-     (void*)&ReaScript::Call<&(name)>}
+     (void*)REASCRIPT_CALL(name)}
 
 void RegisterAPI()
 {

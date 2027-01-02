@@ -620,7 +620,7 @@ double GetEqPosition(const EqControl* control)
     default:
         position = GetPart(control, control->id);
     }
-    return std::clamp(position, 0., 1.);
+    return std::min(std::max(position, 0.), 1.);
 }
 
 void GetEqControlName(const EqControl* control, char text[EQ_TEXT_SIZE])
@@ -809,7 +809,7 @@ static void TurnGain(const EqControl* control, int steps)
 {
     double gain = GetUnits(control, EQ_GAIN);
     double turned = gain + (steps * GAIN_STEP_DB);
-    turned = std::clamp(turned, std::min(-EQ_GAIN_RANGE_DB, gain), std::max(EQ_GAIN_RANGE_DB, gain));
+    turned = std::min(std::max(turned, std::min(-EQ_GAIN_RANGE_DB, gain)), std::max(EQ_GAIN_RANGE_DB, gain));
     SetPart(control, EQ_GAIN, GetGainPart(control, turned));
 }
 
@@ -842,7 +842,7 @@ static void AddBand(const EqControl* control)
 static void TurnType(const EqControl* control, int steps)
 {
     int type = GetType(control);
-    int turned = std::clamp(std::max(type, 0) + steps, 0, GetTypeCount(GetModel(control)) - 1);
+    int turned = std::min(std::max(std::max(type, 0) + steps, 0), GetTypeCount(GetModel(control)) - 1);
     if (turned == type)
     {
         return;
@@ -904,7 +904,7 @@ void TurnEqControl(const EqControl* control, int steps)
     default:
         break;
     }
-    SetPart(control, control->id, std::clamp(part + (steps * step), 0., 1.));
+    SetPart(control, control->id, std::min(std::max(part + (steps * step), 0.), 1.));
 
     // After the value, so that the old one is not heard
     if (control->id == EQ_DYNAMIC_RANGE && GetPart(control, EQ_DYNAMICS_ON) < 0.5)
